@@ -229,5 +229,8 @@ describe('AccountsManager & Host HTTP panel', () => {
     expect(bundle).toContain('mgroup-body')
     expect(bundle).toContain('dsh-cursor-acp:collapsed-groups')
     expect(bundle).toContain('group-collapse')
+    // el() 必须识别节点参数：曾经把 chevron SVG 当文本 String() 掉，
+    // 每个分组头里渲染出 "[object SVGSVGElement]" 并被折成一条竖排脏字。
+    expect(bundle).toContain('typeof text.nodeType')
   })
 })

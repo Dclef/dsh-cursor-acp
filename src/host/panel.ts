@@ -948,10 +948,12 @@ export function renderPanelHtml(bootstrap: unknown): string {
   .mgroup-chev {
     display: inline-flex;
     flex: none;
+    /* chevSvg 画的是朝右的箭头：展开时转 90° 朝下，折叠时回到朝右。 */
+    transform: rotate(90deg);
     transition: transform .16s ease;
     opacity: .7;
   }
-  .mgroup.collapsed .mgroup-chev { transform: rotate(-90deg); }
+  .mgroup.collapsed .mgroup-chev { transform: rotate(0deg); }
   .mgroup-meta {
     display: inline-flex;
     align-items: center;
@@ -1881,7 +1883,12 @@ export function renderPanelHtml(bootstrap: unknown): string {
         else node.setAttribute(key, String(value));
       });
     }
-    if (text !== undefined && text !== null) node.textContent = String(text);
+    if (text !== undefined && text !== null) {
+      // 传进来的若是节点（比如 SVG 图标）就直接挂载：
+      // 走 textContent 会被 String() 成 "[object SVGSVGElement]" 明文。
+      if (typeof text === 'object' && typeof text.nodeType === 'number') node.appendChild(text);
+      else node.textContent = String(text);
+    }
     return node;
   }
 
@@ -2843,7 +2850,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
         'aria-expanded': collapsed ? 'false' : 'true',
       });
       var titleWrap = el('span', { class: 'mgroup-title' });
-      titleWrap.appendChild(el('span', { class: 'mgroup-chev' }, chevSvg()));
+      var chev = el('span', { class: 'mgroup-chev' });
+      chev.appendChild(chevSvg());
+      titleWrap.appendChild(chev);
       titleWrap.appendChild(el('span', null, group.name));
       gHead.appendChild(titleWrap);
 
