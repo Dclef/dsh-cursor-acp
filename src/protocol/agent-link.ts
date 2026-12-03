@@ -58,8 +58,14 @@ export const CURSOR_CLIENT_INFO: Implementation = {
   version: '0.1.0',
 }
 
-/** 明确不声明客户端 `fs` / `terminal` 能力，强制工具留在 DSH 侧审批与执行。 */
-export const CURSOR_CLIENT_CAPABILITIES: ClientCapabilities = {}
+/**
+ * 不声明客户端 `fs` / `terminal`，工具留在 DSH 侧。
+ * `_meta.parameterizedModelPicker` 让 Cursor 把推理档作为独立的 `thought_level`
+ * 配置项交出来（否则名册把一个 family 折成唯一 variant，档位滑杆无法移动）。
+ */
+export const CURSOR_CLIENT_CAPABILITIES: ClientCapabilities = {
+  _meta: { parameterizedModelPicker: true },
+}
 
 export const ACP_MAX_FRAME_BYTES = 64 * 1024 * 1024
 
@@ -205,6 +211,12 @@ export class AgentLink {
   ): Promise<SetSessionConfigOptionResponse> {
     this.#assertInitialized()
     return this.#request<SetSessionConfigOptionResponse>('session/set_config_option', params, options)
+  }
+
+  /** 调用 Cursor 扩展方法（例如 `cursor/list_available_models`）。 */
+  async call<T>(method: string, params: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
+    this.#assertInitialized()
+    return this.#request<T>(method, params, options)
   }
 
   async setMode(

@@ -130,6 +130,52 @@ describe('CatalogStore', () => {
     expect(await store.resolveVariant('claude-opus-5')).toBe('claude-opus-5[context=300k,effort=low]')
     await store.flush()
   })
+
+  it('uses parameterized thought_level options as the selectable efforts', async () => {
+    const store = new CatalogStore()
+    store.observeEffortListing({
+      models: [{
+        value: 'grok-4.7',
+        name: 'Grok 4.7',
+        configOptions: [{
+          id: 'reasoning_effort',
+          category: 'thought_level',
+          currentValue: 'high',
+          options: [
+            { value: 'xhigh', name: 'Extra High' },
+            { value: 'low', name: 'Low' },
+            { value: 'high', name: 'High' },
+            { value: 'medium', name: 'Medium' },
+          ],
+        }],
+      }],
+    })
+
+    const resolved = await store.resolveModel('cursor-acp', 'grok-4.7')
+    expect(resolved.reasoning?.efforts.map((effort) => effort.id)).toEqual(['low', 'medium', 'high', 'xhigh'])
+    expect(resolved.reasoning?.defaultEffort).toBe('high')
+    expect(await store.resolveEffort('grok-4.7', 'medium')).toEqual({ configId: 'reasoning_effort', value: 'medium' })
+    expect(await store.resolveEffort('grok-4.7', 'max')).toBeUndefined()
+    expect(await store.hasEffortSpec('grok-4.7')).toBe(true)
+  })
+
+  it('ignores boolean thinking switches instead of turning them into effort tiers', async () => {
+    const store = new CatalogStore()
+    store.observeEffortListing({
+      models: [{
+        value: 'claude-opus-4-6',
+        configOptions: [{
+          id: 'thinking',
+          category: 'thought_level',
+          currentValue: 'true',
+          options: [{ value: 'false', name: 'Off' }, { value: 'true', name: 'On' }],
+        }],
+      }],
+    })
+    expect(await store.hasEffortSpec('claude-opus-4-6')).toBe(false)
+    const resolved = await store.resolveModel('cursor-acp', 'claude-opus-4-6')
+    expect(resolved.reasoning).toBeUndefined()
+  })
 })
 
 describe('SessionCoordinator continuity decisions', () => {

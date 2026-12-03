@@ -178,10 +178,11 @@ export function apply(ctx: Context, rawConfig: CursorAcpPluginConfig): void {
     settingsCtx.effect(() => settings.configure({ auto: false }, ctx.fiber), 'cursor-acp: custom settings card')
   })
 
-  // 启动后异步预热一次模型目录（如果缓存为空且 CLI 就绪）
+  // 启动后异步预热一次模型目录（缓存为空，或缓存里还没有档位信息时补拉）
   if (findCli()) {
-    void catalog.listAllModels(CURSOR_PROVIDER_ID).then((cached) => {
-      if (cached.length === 0) {
+    void catalog.listAllModels(CURSOR_PROVIDER_ID).then(async (cached) => {
+      const hasEfforts = await catalog.hasAnyEffortSpec()
+      if (cached.length === 0 || !hasEfforts) {
         return adapter.discoverModels().catch((err) => {
           log.warn('cursor-acp: 首次模型目录预热失败（不影响后续按需拉取）', err)
         })

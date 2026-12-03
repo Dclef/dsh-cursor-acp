@@ -17,7 +17,7 @@ import { baseModelName, canonicalHiddenModels } from '../shared/model-groups.js'
 import { writeAtomicJson } from '../storage/atomic-json.js'
 
 const CATALOG_FILE = 'catalog.json'
-const CATALOG_FORMAT = 1
+const CATALOG_FORMAT = 3
 
 /** 档位参数的三种拼写，按出现概率从高到低。 */
 const EFFORT_KEY_PATTERN = /(?:^|[,[])\s*(?:reasoning_effort|reasoning|effort)\s*=\s*([A-Za-z][A-Za-z-]*)/i
@@ -40,11 +40,21 @@ export interface CatalogFamily {
   description?: string
   contextWindow?: number
   variants: CatalogModelEntry[]
+  /** 参数化档位（有则优先于从 variant id 解析出的单一档）。 */
+  efforts?: string[]
+}
+
+/** 参数化选档：一个 family 的 `thought_level` 配置项（来自 `cursor/list_available_models`）。 */
+export interface CatalogEffortSpec {
+  configId: string
+  defaultValue?: string
+  options: ReadonlyArray<{ value: string; name: string }>
 }
 
 interface CatalogCacheFile {
   format: number
   models: CatalogModelEntry[]
+  efforts?: Array<{ family: string } & CatalogEffortSpec>
 }
 
 /** 解析 Cursor 参数化模型 ID 中的上下文窗口标记（`context=300k` / `context=1m`）。 */
@@ -98,6 +108,7 @@ export interface CatalogStoreOptions {
 export class CatalogStore {
   readonly #options: CatalogStoreOptions
   readonly #models = new Map<string, CatalogModelEntry>()
+  readonly #efforts = new Map<string, CatalogEffortSpec>()
   #imageSupported: boolean | undefined
   #cacheLoaded = false
   #cacheLoading: Promise<void> | undefined
@@ -158,11 +169,67 @@ export class CatalogStore {
     }
 
     if (next.size === 0 || sameModelMap(this.#models, next)) return false
+    // 参数化名册只有 family 基名。不要用它覆盖已经缓存的 bracket variant，
+    // 否则面板上的上下文标记和隐藏表会对不上。
+    if (this.#models.size > 0 && !mapHasBracket(next) && mapHasBracket(this.#models)) return false
     this.#models.clear()
     for (const [id, entry] of next) this.#models.set(id, entry)
     this.#enqueueSave()
     this.#options.onCatalogChanged?.()
     return true
+  }
+
+  /**
+   * 记下 `cursor/list_available_models` 给出的真实档位。
+   * 只收录 `thought_level`（或 id 为 reasoning/effort）且至少两个取值的配置项。
+   */
+  observeEffortListing(raw: unknown): boolean {
+    const models = listingModels(raw)
+    if (models.length === 0) return false
+    let changed = false
+    for (const model of models) {
+      const family = familyOfModelId(model.value)
+      if (!family) continue
+      const spec = effortSpecOf(model)
+      const prev = this.#efforts.get(family)
+      if (spec) {
+        if (!sameEffortSpec(prev, spec)) {
+          this.#efforts.set(family, spec)
+          changed = true
+        }
+      }
+    }
+    if (!changed) return false
+    this.#enqueueSave()
+    this.#options.onCatalogChanged?.()
+    return true
+  }
+
+  /** 该 family 是否有参数化档位（决定 set_config_option 走 family 名而不是 bracket variant）。 */
+  async hasEffortSpec(family: string): Promise<boolean> {
+    await this.#ensureCacheLoaded()
+    return this.#efforts.has(familyOfModelId(family))
+  }
+
+  /** 缓存里是否已经有任何档位信息（决定启动时要不要补拉一次目录）。 */
+  async hasAnyEffortSpec(): Promise<boolean> {
+    await this.#ensureCacheLoaded()
+    return this.#efforts.size > 0
+  }
+
+  /**
+   * 把 DSH 档位解析成参数化配置项的真实取值。
+   * 名册里没有的档位返回 undefined，调用方不得自行拼 id。
+   */
+  async resolveEffort(family: string, effort?: string): Promise<{ configId: string; value: string } | undefined> {
+    await this.#ensureCacheLoaded()
+    if (!effort) return undefined
+    const spec = this.#efforts.get(familyOfModelId(family))
+    if (!spec) return undefined
+    const target = effort.toLowerCase()
+    const hit = spec.options.find((option) => option.value.toLowerCase() === target)
+    if (!hit) return undefined
+    return { configId: spec.configId, value: hit.value }
   }
 
   /** 名册原始 variant 列表（面板诊断用）。 */
@@ -190,12 +257,15 @@ export class CatalogStore {
         (max, v) => (v.contextWindow !== undefined && (max === undefined || v.contextWindow > max) ? v.contextWindow : max),
         undefined,
       )
+      const spec = this.#efforts.get(id)
+      const efforts = spec ? sortEffortValues(spec.options.map((option) => option.value)) : undefined
       out.push({
         id,
         name: first.name,
         ...(first.description ? { description: first.description } : {}),
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         variants,
+        ...(efforts && efforts.length > 0 ? { efforts } : {}),
       })
     }
     return out
@@ -230,7 +300,11 @@ export class CatalogStore {
       undefined,
     ) ?? primary?.contextWindow ?? parseContextWindowFromModelId(model)
     const modalities = this.#inputModalities()
-    const efforts = this.#effortsOf(variants)
+    const spec = this.#efforts.get(familyId)
+    const efforts = spec ? this.#effortsFromSpec(spec) : this.#effortsOf(variants)
+    const defaultEffort = spec?.defaultValue && efforts.some((effort) => effort.id === spec.defaultValue)
+      ? ReasoningEffortId(spec.defaultValue)
+      : efforts[0]?.id
     return {
       provider,
       id: familyId,
@@ -238,10 +312,8 @@ export class CatalogStore {
       ...(primary?.description ? { description: primary.description } : {}),
       ...(modalities ? { inputModalities: modalities } : {}),
       ...(contextWindow !== undefined ? { context: { contextWindow } } : {}),
-      // 名册里该 family 真实存在的档位就如实暴露（含只有 1 档的情况），
-      // 这样选择器里能看见当前档位；名册扩展后自动变成多档可选。
-      ...(efforts.length > 0
-        ? { reasoning: { efforts, defaultEffort: efforts[0]!.id } }
+      ...(efforts.length > 0 && defaultEffort
+        ? { reasoning: { efforts, defaultEffort } }
         : {}),
     }
   }
@@ -280,6 +352,14 @@ export class CatalogStore {
     return out
   }
 
+  #effortsFromSpec(spec: CatalogEffortSpec): LlmReasoningEffortInfo[] {
+    const sorted = [...spec.options].sort((a, b) => effortRank(a.value.toLowerCase()) - effortRank(b.value.toLowerCase()))
+    return sorted.map((option) => ({
+      id: ReasoningEffortId(option.value),
+      name: option.name.trim() || option.value.toUpperCase(),
+    }))
+  }
+
   #effortsOf(variants: readonly CatalogModelEntry[]): LlmReasoningEffortInfo[] {
     const seen = new Set<string>()
     const out: LlmReasoningEffortInfo[] = []
@@ -307,7 +387,7 @@ export class CatalogStore {
       try {
         const raw = await readFile(join(this.#options.cacheDir!, CATALOG_FILE), 'utf8')
         const parsed = JSON.parse(raw) as Partial<CatalogCacheFile>
-        if (parsed.format === CATALOG_FORMAT && Array.isArray(parsed.models)) {
+        if ((parsed.format === 1 || parsed.format === CATALOG_FORMAT) && Array.isArray(parsed.models)) {
           for (const item of parsed.models) {
             if (!item || typeof item.id !== 'string' || !item.id.trim()) continue
             if (this.#models.has(item.id)) continue
@@ -319,6 +399,23 @@ export class CatalogStore {
               name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : baseModelName(item.id) || item.id,
               ...(typeof item.description === 'string' ? { description: item.description } : {}),
               ...(cw !== undefined ? { contextWindow: cw } : {}),
+            })
+          }
+          for (const spec of parsed.efforts ?? []) {
+            if (!spec || typeof spec.family !== 'string' || typeof spec.configId !== 'string') continue
+            const options = Array.isArray(spec.options)
+              ? spec.options.filter((option) => option && typeof option.value === 'string' && option.value.trim())
+              : []
+            if (options.length < 2) continue
+            const family = familyOfModelId(spec.family)
+            if (this.#efforts.has(family)) continue
+            this.#efforts.set(family, {
+              configId: spec.configId,
+              ...(typeof spec.defaultValue === 'string' ? { defaultValue: spec.defaultValue } : {}),
+              options: options.map((option) => ({
+                value: option.value.trim(),
+                name: typeof option.name === 'string' && option.name.trim() ? option.name.trim() : option.value.trim().toUpperCase(),
+              })),
             })
           }
         }
@@ -339,9 +436,82 @@ export class CatalogStore {
       const payload: CatalogCacheFile = {
         format: CATALOG_FORMAT,
         models: [...this.#models.values()],
+        efforts: [...this.#efforts.entries()].map(([family, spec]) => ({
+          family,
+          configId: spec.configId,
+          ...(spec.defaultValue ? { defaultValue: spec.defaultValue } : {}),
+          options: spec.options.map((option) => ({ value: option.value, name: option.name })),
+        })),
       }
       await writeAtomicJson(join(this.#options.cacheDir!, CATALOG_FILE), payload, 0o600)
     }).catch(() => undefined)
+  }
+}
+
+function mapHasBracket(models: ReadonlyMap<string, CatalogModelEntry>): boolean {
+  for (const id of models.keys()) {
+    if (id.includes('[')) return true
+  }
+  return false
+}
+
+function sortEffortValues(values: readonly string[]): string[] {
+  return [...values].sort((a, b) => effortRank(a.toLowerCase()) - effortRank(b.toLowerCase()))
+}
+
+function sameEffortSpec(a: CatalogEffortSpec | undefined, b: CatalogEffortSpec): boolean {
+  if (!a || a.configId !== b.configId || a.defaultValue !== b.defaultValue || a.options.length !== b.options.length) return false
+  return a.options.every((option, index) => option.value === b.options[index]?.value && option.name === b.options[index]?.name)
+}
+
+interface ListingModel {
+  value: string
+  configOptions?: readonly {
+    id?: string
+    category?: string
+    currentValue?: string
+    options?: readonly { value?: string; name?: string }[]
+  }[]
+}
+
+function listingModels(raw: unknown): ListingModel[] {
+  if (!raw || typeof raw !== 'object') return []
+  const models = (raw as { models?: unknown }).models
+  if (!Array.isArray(models)) return []
+  const out: ListingModel[] = []
+  for (const item of models) {
+    if (!item || typeof item !== 'object') continue
+    const value = (item as { value?: unknown }).value
+    if (typeof value !== 'string' || !value.trim()) continue
+    const configOptions = (item as { configOptions?: unknown }).configOptions
+    out.push({
+      value: value.trim(),
+      ...(Array.isArray(configOptions) ? { configOptions: configOptions as ListingModel['configOptions'] } : {}),
+    })
+  }
+  return out
+}
+
+function effortSpecOf(model: ListingModel): CatalogEffortSpec | undefined {
+  const option = model.configOptions?.find((entry) => {
+    const id = (entry.id ?? '').trim().toLowerCase()
+    return entry.category === 'thought_level' || id === 'reasoning_effort' || id === 'reasoning' || id === 'effort' || id === 'thought_level'
+  })
+  if (!option || typeof option.id !== 'string' || !option.id.trim()) return undefined
+  const options = (option.options ?? [])
+    .filter((item) => typeof item.value === 'string' && item.value.trim())
+    .map((item) => ({
+      value: item.value!.trim(),
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim() : item.value!.trim().toUpperCase(),
+    }))
+  if (options.length < 2) return undefined
+  // `thinking` 这类布尔开关（Off/On）不是推理档位：塞进档位滑杆只会显示 FALSE/TRUE。
+  if (options.every((item) => item.value === 'true' || item.value === 'false')) return undefined
+  const current = typeof option.currentValue === 'string' ? option.currentValue.trim() : ''
+  return {
+    configId: option.id.trim(),
+    ...(current && options.some((item) => item.value === current) ? { defaultValue: current } : {}),
+    options,
   }
 }
 

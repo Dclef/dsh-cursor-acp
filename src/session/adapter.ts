@@ -32,7 +32,7 @@ import type { BridgeToolResult } from '../bridge/mcp-bridge.js'
 import type { ManagedRuntimeHandle } from '../runtime/acp-runtime.js'
 import { cursorError, throwIfAborted, withAbort } from '../runtime/abort.js'
 import { PROVIDER_ID } from '../shared/rpc-contract.js'
-import type { CatalogStore } from './catalog-store.js'
+import { familyOfModelId, type CatalogStore } from './catalog-store.js'
 import { SessionCoordinator } from './session-coordinator.js'
 import type { LiveSession, TurnDeliveryOutcome } from './session-coordinator.js'
 import {
@@ -180,6 +180,12 @@ export class CursorAcpAdapter extends LlmAdapter {
         mcpServers: [],
       }, { signal })
       this.#catalog.observeSessionResponse(session)
+      try {
+        const listed = await runtime.link.call<unknown>('cursor/list_available_models', {}, { signal })
+        this.#catalog.observeEffortListing(listed)
+      } catch (error) {
+        this.#options.log?.warn('cursor-acp: cursor/list_available_models 失败，档位滑杆保持名册里的单一档', error)
+      }
       return await this.#catalog.listVisibleModels(CURSOR_PROVIDER_ID)
     } finally {
       this.#releaseLinkStream(runtime.link)
@@ -201,9 +207,6 @@ export class CursorAcpAdapter extends LlmAdapter {
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     if (options.temperature !== undefined || options.stop !== undefined) {
       this.#options.log?.warn('cursor-acp: ACP v1 不支持 temperature/stop，已忽略')
-    }
-    if (options.reasoningEffort !== undefined) {
-      this.#options.log?.warn(`cursor-acp: Cursor ACP 名册每模型固定单一变体，已忽略 reasoningEffort=${String(options.reasoningEffort)}`)
     }
     if (options.signal?.aborted) {
       yield {
@@ -251,11 +254,19 @@ export class CursorAcpAdapter extends LlmAdapter {
     const isEphemeral = reusableSessionKey(requested) === undefined
 
     // DSH 传进来的 `model` 是 family 基名，`reasoningEffort` 是档位。
-    // 这里一次性解析成名册里真实存在的 variant id，后续所有内部判定
-    // （route 指纹、会话映射、ACP set_config_option）都以它为准，
-    // 避免 family / variant 两套名字导致每轮都判定为路由变化而重开会话。
-    const variantId = await this.#catalog.resolveVariant(requested.model, requested.reasoningEffort)
-    const options: GenerateOptions = { ...requested, model: variantId }
+    // 参数化名册用 family 名 + thought_level 配置项切档（进程按 family::档隔离）。
+    // 没有参数化档位时仍回落到名册里真实存在的 variant id，绝不拼造 id。
+    const family = familyOfModelId(requested.model)
+    const effortText = requested.reasoningEffort !== undefined ? String(requested.reasoningEffort) : undefined
+    const effortChoice = await this.#catalog.resolveEffort(family, effortText)
+    const parameterized = await this.#catalog.hasEffortSpec(family)
+    const sessionModel = parameterized
+      ? family
+      : await this.#catalog.resolveVariant(requested.model, effortText)
+    const runtimeModelKey = parameterized
+      ? (effortChoice ? `${family}::${effortChoice.value}` : family)
+      : sessionModel
+    const options: GenerateOptions = { ...requested, model: sessionModel }
 
     // 1. 优先检查是否为当前在途回合的 MCP 工具结果续轮
     const active = this.#turnsByKey.get(lockKey)
@@ -319,7 +330,7 @@ export class CursorAcpAdapter extends LlmAdapter {
     const accountId = this.#options.resolveAccountId()
     // `options.model` 已是名册里的 variant id；每个 variant 有自己的
     // CURSOR_CONFIG_DIR 与 set_config_option 目标，避免相互抢占。
-    const runtime = await this.#options.acquireRuntime(variantId, this.#handlers, options.signal)
+    const runtime = await this.#options.acquireRuntime(runtimeModelKey, this.#handlers, options.signal)
     this.#observeInit(runtime.link)
     this.#retainLinkStream(runtime.link)
 
@@ -336,13 +347,13 @@ export class CursorAcpAdapter extends LlmAdapter {
         const delta = incrementalMessages(options.messages, live.sentCount, { skipToolResults: true })
         promptBlocks = await buildDeltaPrompt({ messages: delta, imageOptions: this.#imageOptions(options.signal) })
       } else if (decision.kind === 'load') {
-        const loaded = await this.#tryLoadSession(runtime, decision.entry.sessionId, mcpServers, variantId, settings.agentMode, options.signal)
+        const loaded = await this.#tryLoadSession(runtime, decision.entry.sessionId, mcpServers, sessionModel, effortChoice, settings.agentMode, options.signal)
         if (loaded) {
           live = {
             key: lockKey,
             sessionId: decision.entry.sessionId,
             link: runtime.link,
-            modelId: variantId,
+            modelId: sessionModel,
             accountId,
             sentCount: decision.entry.sentCount,
             sentHash: decision.entry.sentHash,
@@ -357,7 +368,7 @@ export class CursorAcpAdapter extends LlmAdapter {
           const delta = incrementalMessages(options.messages, live.sentCount, { skipToolResults: true })
           promptBlocks = await buildDeltaPrompt({ messages: delta, imageOptions: this.#imageOptions(options.signal) })
         } else {
-          live = await this.#openFreshSession(lockKey, runtime, mcpServers, options, accountId, settings.agentMode)
+          live = await this.#openFreshSession(lockKey, runtime, mcpServers, options, accountId, effortChoice, settings.agentMode)
           promptBlocks = await buildFullPrompt({
             messages: options.messages,
             system: options.system,
@@ -367,7 +378,7 @@ export class CursorAcpAdapter extends LlmAdapter {
           })
         }
       } else {
-        live = await this.#openFreshSession(lockKey, runtime, mcpServers, options, accountId, settings.agentMode)
+        live = await this.#openFreshSession(lockKey, runtime, mcpServers, options, accountId, effortChoice, settings.agentMode)
         promptBlocks = await buildFullPrompt({
           messages: options.messages,
           system: options.system,
@@ -466,6 +477,7 @@ export class CursorAcpAdapter extends LlmAdapter {
     mcpServers: AcpMcpServer[],
     options: GenerateOptions,
     accountId: string,
+    effortChoice: { configId: string; value: string } | undefined,
     agentMode: string | undefined,
   ): Promise<LiveSession> {
     const resp = await runtime.link.newSession({
@@ -474,7 +486,7 @@ export class CursorAcpAdapter extends LlmAdapter {
     }, { signal: options.signal })
 
     this.#catalog.observeSessionResponse(resp)
-    await this.#applyModelAndMode(runtime.link, resp.sessionId, resp.configOptions, resp.modes, options.model, agentMode, options.signal)
+    await this.#applyModelAndMode(runtime.link, resp.sessionId, resp.configOptions, resp.modes, options.model, effortChoice, agentMode, options.signal)
 
     return {
       key: lockKey,
@@ -497,6 +509,7 @@ export class CursorAcpAdapter extends LlmAdapter {
     sessionId: string,
     mcpServers: AcpMcpServer[],
     model: string,
+    effortChoice: { configId: string; value: string } | undefined,
     agentMode: string | undefined,
     signal?: AbortSignal,
   ): Promise<boolean> {
@@ -507,7 +520,7 @@ export class CursorAcpAdapter extends LlmAdapter {
         mcpServers,
       }, { signal })
       this.#catalog.observeSessionResponse(loaded)
-      await this.#applyModelAndMode(runtime.link, sessionId, loaded.configOptions, loaded.modes, model, agentMode, signal)
+      await this.#applyModelAndMode(runtime.link, sessionId, loaded.configOptions, loaded.modes, model, effortChoice, agentMode, signal)
       this.#options.log?.info(`cursor-acp: 通过 session/load 成功恢复会话 ${sessionId}`)
       return true
     } catch (error) {
@@ -522,18 +535,47 @@ export class CursorAcpAdapter extends LlmAdapter {
     configOptions: readonly SessionConfigOption[] | null | undefined,
     modes: { currentModeId?: string; availableModes?: readonly { id: string }[] } | null | undefined,
     model: string,
+    effortChoice: { configId: string; value: string } | undefined,
     agentMode: string | undefined,
     signal?: AbortSignal,
   ): Promise<void> {
-    // 1. 确保当前隔离 ACP 进程切到目标模型
+    // 1. 确保当前隔离 ACP 进程切到目标模型。
+    // 参数化名册的 model 取值是 family 基名（grok-4.7），不是 bracket variant。
     const modelOpt = configOptions?.find((o) => o.type === 'select' && (o.category === 'model' || o.id === 'model'))
-    if (model && (!modelOpt || modelOpt.currentValue !== model)) {
+    const parameterized = modelOpt?.type === 'select'
+      && modelOpt.options.length > 0
+      && flattenOptionValues(modelOpt.options).every((value) => !value.includes('['))
+    const targetModel = parameterized ? familyOfModelId(model) : model
+    let latest = configOptions
+    if (targetModel && (!modelOpt || modelOpt.currentValue !== targetModel)) {
       const resp = await link.setConfigOption(
-        { sessionId, configId: modelOpt?.id ?? 'model', value: model },
+        { sessionId, configId: modelOpt?.id ?? 'model', value: targetModel },
         { signal },
       )
       if (resp.configOptions?.length) {
+        latest = resp.configOptions
         this.#catalog.observeSessionResponse({ configOptions: resp.configOptions })
+      }
+    }
+
+    // 2. 推理档走 thought_level 配置项，不改写 variant id（改写会让 CLI 挂死）。
+    if (effortChoice) {
+      const effortOpt = latest?.find((option) =>
+        option.type === 'select' && (option.id === effortChoice.configId || option.category === 'thought_level'),
+      )
+      if (effortOpt && effortOpt.type === 'select' && effortOpt.currentValue !== effortChoice.value) {
+        const allowed = flattenOptionValues(effortOpt.options)
+        if (allowed.includes(effortChoice.value)) {
+          const resp = await link.setConfigOption(
+            { sessionId, configId: effortOpt.id, value: effortChoice.value },
+            { signal },
+          )
+          if (resp.configOptions?.length) {
+            this.#catalog.observeSessionResponse({ configOptions: resp.configOptions })
+          }
+        } else {
+          this.#options.log?.warn(`cursor-acp: 模型 ${targetModel} 没有档位 ${effortChoice.value}，保持 ${effortOpt.currentValue || '默认'}`)
+        }
       }
     }
 
@@ -699,6 +741,17 @@ function trailingToolResults(messages: readonly RequestMessage[], state: Continu
     tail.unshift(msg)
   }
   return tail
+}
+
+function flattenOptionValues(options: readonly { value?: string; options?: readonly { value?: string }[] }[]): string[] {
+  const out: string[] = []
+  for (const item of options) {
+    if (typeof item.value === 'string' && item.value) out.push(item.value)
+    for (const child of item.options ?? []) {
+      if (typeof child.value === 'string' && child.value) out.push(child.value)
+    }
+  }
+  return out
 }
 
 function matchesParkedCalls(turn: PromptTurn, tail: readonly RequestMessage[], bridge: McpToolBridge): boolean {

@@ -246,11 +246,12 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
     return {
       status: 'ok',
       models: families.map((family) => {
-        const efforts = [...new Set(
+        const parsed = [...new Set(
           family.variants
             .map((v) => /(?:^|[,[])\s*(?:reasoning_effort|reasoning|effort)\s*=\s*([A-Za-z][A-Za-z-]*)/i.exec(v.id)?.[1]?.toLowerCase())
             .filter((x): x is string => Boolean(x)),
         )]
+        const efforts = family.efforts && family.efforts.length > 0 ? [...family.efforts] : parsed
         const familyHidden = hidden.has(family.id)
           || (hidden.has(family.variants[0]!.id) && family.variants.every((v) => hidden.has(v.id)))
         return {

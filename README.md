@@ -13,9 +13,9 @@
   - **完全不触碰用户的 `~/.cursor/acp-config.json`**，与子智能体插件 `dsh-cursor-dev` 零冲突共存。
 - **按 family 聚合的模型目录与真实推理档位**：
   - 模型按 **family（去掉 `[…]` 的基名）** 进入 DSH 模型选择器，例如 `claude-opus-5`、`grok-4.7`、`kimi-k3`；
-  - 该 family 在 Cursor 名册里**真实存在**的 `reasoning_effort` / `reasoning` / `effort` 取值会作为 DSH 的档位选项（显示在模型名旁边，与其它 provider 一致）；选中后实际切换到对应 variant；
-  - **不虚构档位**：名册里没有的档位不会出现在选择器里。实测依据：给 `session/set_config_option` 传名册外的构造变体，Cursor 会直接挂死（2026-12-04 探针），所以只有一个 variant 的 family 只显示一个档位；名册扩展后会自动变成多档可选；
-  - 每个 variant 有独立的 `CURSOR_CONFIG_DIR` 与常驻进程，切档不影响其它对话。
+  - 初始化时声明 `parameterizedModelPicker`。Cursor 会把推理档作为 `thought_level` 配置项交出来（`grok-4.7` 为 low / medium / high / xhigh），DSH 档位滑杆按这个列表移动；
+  - **不虚构档位**：滑杆只出现 CLI 列出的取值。把 bracket variant 改写成名册外的 id 会让 `session/set_config_option` 挂死，所以切档只走 `thought_level` 配置项；
+  - 每个 family + 档位有独立的 `CURSOR_CONFIG_DIR` 与常驻进程，切档不影响其它对话。
 - **模型目录可折叠 + 按上下文筛选**：
   - 厂商分组标题即折叠开关（可「折叠全部 / 展开全部」），折叠状态记在本地，重开设置页不丢；
   - 顶部「上下文」下拉按窗口规模筛选（`≥ 300k` / `≥ 272k` / …），方便直接挑大上下文模型；
