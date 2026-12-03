@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="cursor-acp-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#181b24"/>
+      <stop offset="100%" stop-color="#0d1017"/>
+    </linearGradient>
+    <linearGradient id="cursor-acp-face" x1="16" y1="14" x2="48" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="55%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#64748b"/>
+    </linearGradient>
+    <linearGradient id="cursor-acp-accent" x1="20" y1="18" x2="46" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#cursor-acp-bg)" stroke="#334155" stroke-width="1.5"/>
+  <polygon points="32,12 50,22.5 50,41.5 32,52 14,41.5 14,22.5" fill="none" stroke="url(#cursor-acp-face)" stroke-width="2" stroke-linejoin="round" opacity="0.85"/>
+  <polygon points="32,14 48,23.2 32,32.4 16,23.2" fill="url(#cursor-acp-face)" opacity="0.92"/>
+  <polygon points="32,32.4 48,23.2 48,40.8 32,50" fill="url(#cursor-acp-accent)" opacity="0.9"/>
+  <polygon points="32,32.4 16,23.2 16,40.8 32,50" fill="#475569" opacity="0.72"/>
+  <circle cx="32" cy="32.4" r="3" fill="#0f172a"/>
+</svg>

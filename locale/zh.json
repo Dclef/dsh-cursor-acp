@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cursor ACP",
+    "description": "通过官方 Cursor CLI ACP（stdio）将 Cursor 模型接入 DeepSeek Harness：支持按模型隔离配置目录的多并发常驻进程、私有 loopback MCP 工具桥、跨进程 session/load 续聊、多账号管理与实时额度查看。"
+  }
+}

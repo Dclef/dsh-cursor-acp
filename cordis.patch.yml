@@ -1,0 +1,5 @@
+# 单行组件：Cursor 官方 ACP 模型 Provider。不写入 agent-default-model。
+- insert:
+    - id: llm-cursor-acp
+      name: dsh-bundle-cursor-acp
+      inject: [llm, subprocess]

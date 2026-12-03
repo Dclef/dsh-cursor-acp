@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cursor ACP",
+    "description": "Connects the official Cursor CLI ACP agent to DeepSeek Harness as a native LLM provider with per-model isolated configs, concurrent loopback MCP tool bridging, session/load continuation, multi-account management, and live quota views."
+  }
+}
