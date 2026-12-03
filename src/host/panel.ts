@@ -906,6 +906,10 @@ export function renderPanelHtml(bootstrap: unknown): string {
     max-height: 400px;
     overflow-y: auto;
   }
+  .mgroup {
+    /* 分组是折叠单元，最后一组不需要额外留白 */
+    display: block;
+  }
   .mgroup-head {
     position: sticky;
     top: 0;
@@ -913,15 +917,58 @@ export function renderPanelHtml(bootstrap: unknown): string {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 14px;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(8px);
+    font: inherit;
     font-size: 11px;
     font-weight: 650;
     letter-spacing: .05em;
     text-transform: uppercase;
     color: var(--fg-muted);
-    background: color-mix(in srgb, var(--surface) 92%, transparent);
-    backdrop-filter: blur(8px);
-    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    text-align: left;
+    transition: color .12s ease, background .12s ease;
+  }
+  .mgroup-head:hover { color: var(--fg-secondary); }
+  .mgroup-head:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--accent-soft);
+  }
+  .mgroup-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .mgroup-chev {
+    display: inline-flex;
+    flex: none;
+    transition: transform .16s ease;
+    opacity: .7;
+  }
+  .mgroup.collapsed .mgroup-chev { transform: rotate(-90deg); }
+  .mgroup-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .mgroup-body[hidden] { display: none; }
+  .ctx-select {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--fg-secondary);
+    cursor: pointer;
   }
   .mrow {
     display: flex;
@@ -1316,6 +1363,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
       <button type="button" id="flt-on" data-t="filterOn">已启用</button>
       <button type="button" id="flt-off" data-t="filterOff">已隐藏</button>
     </div>
+    <select id="ctx-filter" class="ctx-select" aria-label="Context window filter">
+      <option value="0" data-t="ctxAll">全部上下文</option>
+    </select>
   </div>
 
   <div class="vendor-bar" id="vendor-bar"></div>
@@ -1323,6 +1373,8 @@ export function renderPanelHtml(bootstrap: unknown): string {
   <div class="batch-bar" id="batch-bar">
     <span id="batch-summary"></span>
     <div class="batch-actions">
+      <button type="button" class="btn sm ghost" id="group-collapse" data-t="collapseAll">折叠全部</button>
+      <button type="button" class="btn sm ghost" id="group-expand" data-t="expandAll">展开全部</button>
       <button type="button" class="btn sm ghost" id="batch-show" data-t="showFiltered">全部启用</button>
       <button type="button" class="btn sm ghost" id="batch-hide" data-t="hideFiltered">全部隐藏</button>
     </div>
@@ -1581,6 +1633,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
       filterOff: '已隐藏',
       showFiltered: '启用当前',
       hideFiltered: '隐藏当前',
+      collapseAll: '折叠全部',
+      expandAll: '展开全部',
+      ctxAll: '全部上下文',
       showingN: '匹配',
       advanced: '连接与运行',
       advancedHint: '保存后写入本机配置，立即作用于后续 ACP 进程',
@@ -1674,6 +1729,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
       filterOff: 'Hidden',
       showFiltered: 'Enable shown',
       hideFiltered: 'Hide shown',
+      collapseAll: 'Collapse all',
+      expandAll: 'Expand all',
+      ctxAll: 'Any context',
       showingN: 'Matching',
       advanced: 'Connection & Runtime',
       advancedHint: 'Saved locally and applied to subsequent ACP sessions',
@@ -1763,11 +1821,43 @@ export function renderPanelHtml(bootstrap: unknown): string {
   var serverHidden = [];
   var visFilter = 'all';
   var vendorFilter = 'all';
+  var ctxFilter = 0;
+  var collapsedGroups = {};
   var settingsDirty = false;
   var accountBusy = false;
   var accountGen = 0;
   var authTimer = 0;
   var lastPhase = '';
+
+  /* 折叠状态与上下文筛选都落到 localStorage：面板被设置页反复挂载也不丢。 */
+  var COLLAPSE_KEY = 'dsh-cursor-acp:collapsed-groups';
+  var CTX_KEY = 'dsh-cursor-acp:ctx-filter';
+
+  function loadPanelPrefs() {
+    try {
+      var rawGroups = localStorage.getItem(COLLAPSE_KEY);
+      if (rawGroups) {
+        var parsed = JSON.parse(rawGroups);
+        if (parsed && typeof parsed === 'object') {
+          Object.keys(parsed).forEach(function (k) {
+            if (parsed[k] === true) collapsedGroups[k] = true;
+          });
+        }
+      }
+    } catch (e) {}
+    try {
+      var rawCtx = Number(localStorage.getItem(CTX_KEY));
+      if (Number.isFinite(rawCtx) && rawCtx > 0) ctxFilter = rawCtx;
+    } catch (e) {}
+  }
+
+  function saveCollapsedGroups() {
+    try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsedGroups)); } catch (e) {}
+  }
+
+  function saveCtxFilter() {
+    try { localStorage.setItem(CTX_KEY, String(ctxFilter)); } catch (e) {}
+  }
 
   function t(key) {
     var pack = T[lang] || T.zh;
@@ -2642,6 +2732,37 @@ export function renderPanelHtml(bootstrap: unknown): string {
     });
   }
 
+  /**
+   * 上下文筛选下拉。
+   *
+   * Cursor ACP 只暴露 mode 与 model 两个配置项，没有 context 选项，
+   * 上下文是烧在每个 variant id 里的固定值（同一 family 只有一个上下文）。
+   * 所以这里不提供调整上下文，而是让人能按上下文规模挑模型。
+   */
+  function renderCtxOptions() {
+    var select = document.getElementById('ctx-filter');
+    if (!select) return;
+    var seen = {};
+    var values = [];
+    modelRows.forEach(function (row) {
+      var cw = Number(row.contextWindow);
+      if (!Number.isFinite(cw) || cw <= 0) return;
+      if (seen[cw]) return;
+      seen[cw] = true;
+      values.push(cw);
+    });
+    values.sort(function (a, b) { return b - a; });
+    if (ctxFilter > 0 && !seen[ctxFilter]) ctxFilter = 0;
+
+    clear(select);
+    var all = el('option', { value: '0' }, t('ctxAll'));
+    select.appendChild(all);
+    values.forEach(function (cw) {
+      select.appendChild(el('option', { value: String(cw) }, '≥ ' + contextLabel(cw)));
+    });
+    select.value = String(ctxFilter);
+  }
+
   function updateModelCounters() {
     var visible = 0;
     for (var i = 0; i < modelRows.length; i++) if (!modelRows[i].hidden) visible += 1;
@@ -2667,6 +2788,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
 
     updateModelCounters();
     renderVendorChips();
+    renderCtxOptions();
 
     var groups = {};
     var order = [];
@@ -2675,6 +2797,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
     modelRows.forEach(function (row) {
       if (visFilter === 'on' && row.hidden) return;
       if (visFilter === 'off' && !row.hidden) return;
+      if (ctxFilter > 0 && !(Number(row.contextWindow) >= ctxFilter)) return;
       var g = vendorOf(row.id);
       if (vendorFilter !== 'all' && g.key !== vendorFilter) return;
       var blob = ((row.name || '') + ' ' + (row.id || '') + ' ' + g.name).toLowerCase();
@@ -2711,11 +2834,36 @@ export function renderPanelHtml(bootstrap: unknown): string {
       var groupOn = 0;
       group.rows.forEach(function (r) { if (!r.hidden) groupOn += 1; });
 
-      var gHead = el('div', { class: 'mgroup-head' });
-      gHead.appendChild(el('span', null, group.name));
-      gHead.appendChild(el('span', null, groupOn + ' / ' + group.rows.length));
-      host.appendChild(gHead);
+      var collapsed = collapsedGroups[group.key] === true;
+      var wrap = el('div', { class: collapsed ? 'mgroup collapsed' : 'mgroup' });
 
+      var gHead = el('button', {
+        type: 'button',
+        class: 'mgroup-head',
+        'aria-expanded': collapsed ? 'false' : 'true',
+      });
+      var titleWrap = el('span', { class: 'mgroup-title' });
+      titleWrap.appendChild(el('span', { class: 'mgroup-chev' }, chevSvg()));
+      titleWrap.appendChild(el('span', null, group.name));
+      gHead.appendChild(titleWrap);
+
+      var metaWrap = el('span', { class: 'mgroup-meta' });
+      metaWrap.appendChild(el('span', null, groupOn + ' / ' + group.rows.length));
+      gHead.appendChild(metaWrap);
+
+      gHead.addEventListener('click', function () {
+        var next = !(collapsedGroups[group.key] === true);
+        collapsedGroups[group.key] = next;
+        saveCollapsedGroups();
+        wrap.className = next ? 'mgroup collapsed' : 'mgroup';
+        body.hidden = next;
+        gHead.setAttribute('aria-expanded', next ? 'false' : 'true');
+        reportHeight();
+      });
+      wrap.appendChild(gHead);
+
+      var body = el('div', { class: 'mgroup-body' });
+      body.hidden = collapsed;
       group.rows.forEach(function (row) {
         var line = el('label', { class: row.hidden ? 'mrow off' : 'mrow', title: row.id || '' });
         var main = el('div', { class: 'mrow-main' });
@@ -2735,8 +2883,11 @@ export function renderPanelHtml(bootstrap: unknown): string {
         input.checked = !row.hidden;
         input.addEventListener('change', function () { onToggle(row, input); });
         line.appendChild(input);
-        host.appendChild(line);
+        body.appendChild(line);
       });
+
+      wrap.appendChild(body);
+      host.appendChild(wrap);
     });
     reportHeight();
   }
@@ -2869,6 +3020,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
   }
 
   /* ===== Initial Paint & Event Wiring ===== */
+  loadPanelPrefs();
   applyStatic();
   fillSettings(mergeSettings(boot.settings, boot.effective));
   paintStatus(lastStatus);
@@ -2939,6 +3091,23 @@ export function renderPanelHtml(bootstrap: unknown): string {
   document.getElementById('flt-off').addEventListener('click', function () { visFilter = 'off'; renderModels(); });
   document.getElementById('batch-show').addEventListener('click', function () { batchToggleFiltered(false); });
   document.getElementById('batch-hide').addEventListener('click', function () { batchToggleFiltered(true); });
+
+  document.getElementById('ctx-filter').addEventListener('change', function () {
+    ctxFilter = Number(this.value) || 0;
+    saveCtxFilter();
+    renderModels();
+  });
+
+  document.getElementById('group-collapse').addEventListener('click', function () {
+    modelRows.forEach(function (row) { collapsedGroups[vendorOf(row.id).key] = true; });
+    saveCollapsedGroups();
+    renderModels();
+  });
+  document.getElementById('group-expand').addEventListener('click', function () {
+    collapsedGroups = {};
+    saveCollapsedGroups();
+    renderModels();
+  });
 
   document.getElementById('models-refresh').addEventListener('click', function () {
     var btn = this;

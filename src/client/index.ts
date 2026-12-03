@@ -15,6 +15,7 @@ window.__ModuleLoader__.load({
     const module = { exports: {} }
     const exports = module.exports
     const react = require('react')
+    const reactDom = require('react-dom')
     const h = react.createElement
 
     const PANEL_BASE = '/plugins/dsh-cursor-acp/'
@@ -63,6 +64,69 @@ window.__ModuleLoader__.load({
       border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.28))',
       borderRadius: '8px',
       cursor: 'pointer',
+    }
+
+    /*
+     * 应用内浮层。
+     *
+     * 之前「面板 ↗」是个 `target="_blank"` 的链接：DSH 桌面端是 Electron，
+     * 渲染进程默认拒绝新窗口，点击后既不弹窗也不报错 —— 表现就是"点了没反应"。
+     * 这里改成 portal 到 body 的自包含浮层，面板本体仍由 Host HTTP 路由提供。
+     */
+    const OVERLAY = {
+      position: 'fixed',
+      inset: '0',
+      zIndex: 120,
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '32px 24px',
+      background: 'rgba(0,0,0,.42)',
+      backdropFilter: 'blur(2px)',
+    }
+    const OVERLAY_PANEL = {
+      width: 'min(1080px, 100%)',
+      height: 'min(880px, 100%)',
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden',
+      borderRadius: '14px',
+      background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-1, #191c25))',
+      border: '1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.26))',
+      boxShadow: 'var(--dsw-alias-shadow-lv2, 0 20px 56px rgba(0,0,0,.46))',
+      color: 'var(--dsw-alias-label-primary, inherit)',
+    }
+    const OVERLAY_HEAD = {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '10px',
+      padding: '10px 12px',
+      borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2))',
+      font: `600 13px/1.4 ${FONT}`,
+      flex: 'none',
+    }
+    const OVERLAY_CLOSE = {
+      marginLeft: 'auto',
+      width: '26px',
+      height: '26px',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: '0',
+      font: '13px/1 -apple-system, system-ui, sans-serif',
+      color: 'var(--dsw-alias-label-secondary, inherit)',
+      background: 'transparent',
+      border: '1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.24))',
+      borderRadius: '7px',
+      cursor: 'pointer',
+    }
+    const OVERLAY_FRAME = {
+      flex: '1 1 auto',
+      width: '100%',
+      minHeight: '0',
+      border: '0',
+      display: 'block',
+      background: 'transparent',
     }
 
     let localeService
@@ -204,6 +268,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = react.useState(false)
       const [hovered, setHovered] = react.useState(false)
       const [busy, setBusy] = react.useState(false)
+      const [panelOpen, setPanelOpen] = react.useState(false)
       const wrapRef = react.useRef(null)
       const lang = langOf()
 
@@ -246,6 +311,24 @@ window.__ModuleLoader__.load({
           document.removeEventListener('keydown', onKey)
         }
       }, [open])
+
+      // 面板浮层：开启时锁住滚动、Escape 关闭，避免和页面滚动互相打架。
+      react.useEffect(() => {
+        if (!panelOpen) return undefined
+        const onKey = (ev) => {
+          if (ev.key === 'Escape') {
+            ev.stopPropagation()
+            setPanelOpen(false)
+          }
+        }
+        const previousOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        document.addEventListener('keydown', onKey, true)
+        return () => {
+          document.body.style.overflow = previousOverflow
+          document.removeEventListener('keydown', onKey, true)
+        }
+      }, [panelOpen])
 
       if (!isCursor) return null
       const failed = quota?.status === 'error'
@@ -371,32 +454,75 @@ window.__ModuleLoader__.load({
           h('span', null, quota?.billingCycleEnd
             ? `${lang === 'en' ? 'Resets' : '重置'} ${formatShortDate(quota.billingCycleEnd)}`
             : ''),
-          h('a', {
-            href: `${PANEL_BASE}?lang=${lang === 'en' ? 'en' : 'zh'}`,
-            target: '_blank', rel: 'noreferrer',
-            style: { color: 'var(--dsw-alias-brand-primary, #6366f1)', textDecoration: 'none', fontWeight: 550 },
-          }, lang === 'en' ? 'Panel ↗' : '面板 ↗'))) : null
-
-      return h('span', { ref: wrapRef, style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } },
-        h('button', {
-          type: 'button',
-          style: pillStyle,
-          title: failed
-            ? (quota?.error?.message || label)
-            : (lang === 'en' ? 'Click to view Cursor billing-cycle quota' : '点击查看 Cursor 周期额度明细'),
-          'aria-expanded': open ? 'true' : 'false',
-          onMouseEnter: () => setHovered(true),
-          onMouseLeave: () => setHovered(false),
-          onClick: () => setOpen((v) => !v),
-        },
-          h('span', {
+          h('button', {
+            type: 'button',
+            onClick: (ev) => { ev.stopPropagation(); setPanelOpen(true) },
+            title: lang === 'en' ? 'Open the Cursor ACP panel' : '打开 Cursor ACP 面板',
             style: {
-              width: '6px', height: '6px', borderRadius: '50%',
-              background: dotColor, flex: 'none',
+              padding: '2px 8px',
+              height: '22px',
+              borderRadius: '6px',
+              border: '1px solid transparent',
+              background: 'transparent',
+              color: 'var(--dsw-alias-brand-primary, #6366f1)',
+              font: 'inherit',
+              fontSize: '11px',
+              fontWeight: 600,
+              cursor: 'pointer',
             },
-          }),
-          h('span', null, label)),
-        popover)
+          }, lang === 'en' ? 'Panel' : '面板'))) : null
+
+      // 浮层：portal 到 body，避开输入区祖先可能建立的包含块（transform/filter）。
+      const panelOverlay = panelOpen ? reactDom.createPortal(
+        h('div', {
+          style: OVERLAY,
+          role: 'presentation',
+          onClick: (ev) => { if (ev.target === ev.currentTarget) setPanelOpen(false) },
+        },
+          h('div', {
+            style: OVERLAY_PANEL,
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': lang === 'en' ? 'Cursor ACP panel' : 'Cursor ACP 面板',
+          },
+            h('div', { style: OVERLAY_HEAD },
+              h('span', null, 'Cursor ACP'),
+              h('button', {
+                type: 'button',
+                style: OVERLAY_CLOSE,
+                'aria-label': lang === 'en' ? 'Close panel' : '关闭面板',
+                title: lang === 'en' ? 'Close (Esc)' : '关闭（Esc）',
+                onClick: () => setPanelOpen(false),
+              }, '✕')),
+            h('iframe', {
+              src: `${PANEL_BASE}?lang=${lang === 'en' ? 'en' : 'zh'}`,
+              title: 'Cursor ACP',
+              style: OVERLAY_FRAME,
+            }))),
+        document.body) : null
+
+      return h(react.Fragment, null,
+        h('span', { ref: wrapRef, style: { position: 'relative', display: 'inline-flex', alignItems: 'center' } },
+          h('button', {
+            type: 'button',
+            style: pillStyle,
+            title: failed
+              ? (quota?.error?.message || label)
+              : (lang === 'en' ? 'Click to view Cursor billing-cycle quota' : '点击查看 Cursor 周期额度明细'),
+            'aria-expanded': open ? 'true' : 'false',
+            onMouseEnter: () => setHovered(true),
+            onMouseLeave: () => setHovered(false),
+            onClick: () => setOpen((v) => !v),
+          },
+            h('span', {
+              style: {
+                width: '6px', height: '6px', borderRadius: '50%',
+                background: dotColor, flex: 'none',
+              },
+            }),
+            h('span', null, label)),
+          popover),
+        panelOverlay)
     }
 
     function apply(ctx) {

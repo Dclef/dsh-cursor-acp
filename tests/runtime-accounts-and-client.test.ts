@@ -210,5 +210,24 @@ describe('AccountsManager & Host HTTP panel', () => {
     expect(clientBundle).not.toMatch(/require\(["']node:/)
     expect(clientBundle).not.toMatch(/dsh-provider-ui/)
     expect(clientBundle).not.toMatch(/\$mount|remote\.cursorAcp/)
+
+    // 桌面端是 Electron，渲染进程默认拒绝新窗口：`target="_blank"` 的「面板 ↗」
+    // 点了毫无反应（无弹窗、无报错）。面板必须走应用内 portal 浮层。
+    expect(clientBundle).not.toMatch(/target:\s*['"]_blank['"]/)
+    expect(clientBundle).toContain('createPortal')
+    expect(clientBundle).toContain("require('react-dom')")
+  })
+
+  it('folds model groups and filters by context without faking a context knob', async () => {
+    const bundle = await readFile(join(ROOT, 'dist', 'host', 'panel.js'), 'utf8')
+
+    // Cursor ACP 只声明 mode + model 两个 configOptions（实测），
+    // 上下文是 variant id 里的固定值，因此面板只按上下文筛选，不提供"调整"。
+    expect(bundle).toContain('ctx-filter')
+    expect(bundle).toContain('renderCtxOptions')
+    // 分组折叠 + 偏好持久化
+    expect(bundle).toContain('mgroup-body')
+    expect(bundle).toContain('dsh-cursor-acp:collapsed-groups')
+    expect(bundle).toContain('group-collapse')
   })
 })
