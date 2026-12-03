@@ -13,17 +13,26 @@ import { join } from 'node:path'
 import type { SessionConfigOption, SessionConfigSelectGroup, SessionConfigSelectOption } from '@agentclientprotocol/sdk'
 import type { LlmModelInfo, LlmReasoningEffortInfo, LlmResolvedModelInfo, ModelModality } from '@deepseek-ai/dsh-llm'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { baseModelName, canonicalHiddenModels } from '../shared/model-groups.js'
+import { baseModelName, hiddenFamilies } from '../shared/model-groups.js'
 import { writeAtomicJson } from '../storage/atomic-json.js'
 
 const CATALOG_FILE = 'catalog.json'
-const CATALOG_FORMAT = 3
+const CATALOG_FORMAT = 4
 
 /** 档位参数的三种拼写，按出现概率从高到低。 */
 const EFFORT_KEY_PATTERN = /(?:^|[,[])\s*(?:reasoning_effort|reasoning|effort)\s*=\s*([A-Za-z][A-Za-z-]*)/i
 
 /** 档位由低到高的展示顺序（仅用于排序，不代表模型一定支持全部）。 */
 const EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'extra-high']
+
+/**
+ * 名册（含 `cursor/list_available_models`）完全没给上下文时的保守下限。
+ *
+ * DSH 的 compaction 需要 `contextWindow` 才能算出容量，缺了会直接拒绝切换模型
+ * （`compaction-basic: no context capacity`）。Cursor 对这类模型不发布窗口值，
+ * 这里按 200k 兜底：**低于**多数模型的真实窗口，所以只会更早压缩，不会超发。
+ */
+const FALLBACK_CONTEXT_WINDOW = 200_000
 
 export interface CatalogModelEntry {
   id: string
@@ -190,6 +199,15 @@ export class CatalogStore {
     for (const model of models) {
       const family = familyOfModelId(model.value)
       if (!family) continue
+      // 参数化名册的 model id 不带 `[context=…]`，上下文只能从这里补回来。
+      const contextWindow = contextWindowOf(model)
+      if (contextWindow !== undefined) {
+        for (const [id, entry] of [...this.#models]) {
+          if (familyOfModelId(id) !== family || entry.contextWindow === contextWindow) continue
+          this.#models.set(id, { ...entry, contextWindow })
+          changed = true
+        }
+      }
       const spec = effortSpecOf(model)
       const prev = this.#efforts.get(family)
       if (spec) {
@@ -273,7 +291,7 @@ export class CatalogStore {
 
   async listVisibleModels(provider: string): Promise<readonly LlmModelInfo[]> {
     await this.#ensureCacheLoaded()
-    const hidden = new Set(canonicalHiddenModels(this.#options.readHiddenModels?.()))
+    const hidden = hiddenFamilies(this.#options.readHiddenModels?.())
     const modalities = this.#inputModalities()
     const families = await this.listFamilies()
     const result: LlmModelInfo[] = []
@@ -311,7 +329,7 @@ export class CatalogStore {
       name: primary?.name ?? familyId,
       ...(primary?.description ? { description: primary.description } : {}),
       ...(modalities ? { inputModalities: modalities } : {}),
-      ...(contextWindow !== undefined ? { context: { contextWindow } } : {}),
+      ...(contextWindow !== undefined ? { context: { contextWindow } } : { context: { contextWindow: FALLBACK_CONTEXT_WINDOW } }),
       ...(efforts.length > 0 && defaultEffort
         ? { reasoning: { efforts, defaultEffort } }
         : {}),
@@ -333,14 +351,10 @@ export class CatalogStore {
     return (hit ?? variants[0]!).id
   }
 
-  /** 该 family 是否被隐藏：family 基名在隐藏表里，或它所有 variant 都被单独隐藏。 */
+  /** 该 family 是否被隐藏：隐藏表里的 bracket variant 与裸名等价。 */
   #isHidden(family: CatalogFamily, hidden: ReadonlySet<string>): boolean {
     if (hidden.has(family.id)) return true
-    if (!hidden.has(family.variants[0]!.id)) {
-      // 部分 variant 被隐藏不构成整体隐藏（档位仍可用），交给 family 级判定
-      return false
-    }
-    return family.variants.every((v) => hidden.has(v.id))
+    return family.variants.some((variant) => hidden.has(variant.id))
   }
 
   #variantsOfFamily(familyId: string): CatalogModelEntry[] {
@@ -490,6 +504,29 @@ function listingModels(raw: unknown): ListingModel[] {
     })
   }
   return out
+}
+
+/** 从 `context` 配置项取当前上下文窗口（`256k` → 256000）。 */
+function contextWindowOf(model: ListingModel): number | undefined {
+  const option = model.configOptions?.find((entry) => (entry.id ?? '').trim().toLowerCase() === 'context')
+  if (!option) return undefined
+  const parse = (token: string | undefined): number | undefined => {
+    if (typeof token !== 'string') return undefined
+    const match = /^(\d+(?:\.\d+)?)\s*([km])?$/i.exec(token.trim())
+    if (!match) return undefined
+    const num = Number(match[1])
+    if (!Number.isFinite(num) || num <= 0) return undefined
+    const unit = (match[2] ?? '').toLowerCase()
+    return Math.round(num * (unit === 'm' ? 1_000_000 : unit === 'k' ? 1_000 : 1))
+  }
+  const current = parse(option.currentValue)
+  if (current !== undefined) return current
+  let max: number | undefined
+  for (const item of option.options ?? []) {
+    const parsed = parse(item.value)
+    if (parsed !== undefined && (max === undefined || parsed > max)) max = parsed
+  }
+  return max
 }
 
 function effortSpecOf(model: ListingModel): CatalogEffortSpec | undefined {

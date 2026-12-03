@@ -176,6 +176,61 @@ describe('CatalogStore', () => {
     const resolved = await store.resolveModel('cursor-acp', 'claude-opus-4-6')
     expect(resolved.reasoning).toBeUndefined()
   })
+
+  it('recovers the context window from the parameterized listing', async () => {
+    // 参数化名册的 model id 不带 [context=…]，上下文只能从 listing 的 context 项补回来，
+    // 否则 DSH 的 compaction 会报 "no context capacity"
+    const store = new CatalogStore()
+    store.observeSessionResponse({
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'grok-4.7',
+        options: [{ value: 'grok-4.7', name: 'Grok 4.7' }],
+      }],
+    })
+    store.observeEffortListing({
+      models: [{
+        value: 'grok-4.7',
+        configOptions: [{
+          id: 'context',
+          category: 'model_config',
+          currentValue: '256k',
+          options: [{ value: '256k', name: '256k' }, { value: '500k', name: '500k' }],
+        }],
+      }],
+    })
+    const resolved = await store.resolveModel('cursor-acp', 'grok-4.7')
+    expect(resolved.context?.contextWindow).toBe(256_000)
+  })
+
+  it('never resolves a model without context capacity', async () => {
+    // DSH compaction 缺 contextWindow 会直接拒绝切模型，所以未知窗口给保守下限
+    const store = new CatalogStore()
+    store.observeSessionResponse({
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'kimi-k3',
+        options: [{ value: 'kimi-k3', name: 'Kimi K3' }],
+      }],
+    })
+    const resolved = await store.resolveModel('cursor-acp', 'kimi-k3')
+    expect(resolved.context?.contextWindow).toBeGreaterThan(0)
+  })
+
+  it('treats a hidden bracket variant and the bare family name as the same model', async () => {
+    let hidden = ['grok-4.7[context=256k,reasoning_effort=high,fast=true]']
+    const store = new CatalogStore({ readHiddenModels: () => hidden })
+    store.observeSessionResponse({
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'grok-4.7',
+        options: [
+          { value: 'grok-4.7', name: 'Grok 4.7' },
+          { value: 'kimi-k3', name: 'Kimi K3' },
+        ],
+      }],
+    })
+    expect((await store.listVisibleModels('cursor-acp')).map((m) => m.id)).toEqual(['kimi-k3'])
+    hidden = ['grok-4.7']
+    expect((await store.listVisibleModels('cursor-acp')).map((m) => m.id)).toEqual(['kimi-k3'])
+  })
 })
 
 describe('SessionCoordinator continuity decisions', () => {

@@ -12,7 +12,7 @@ import type { AcpRuntimePool } from '../runtime/acp-runtime.js'
 import type { CursorAcpAdapter } from '../session/adapter.js'
 import type { CatalogStore } from '../session/catalog-store.js'
 import type { CursorAcpHostConfig } from '../settings.js'
-import { canonicalHiddenModels } from '../shared/model-groups.js'
+import { canonicalHiddenModels, hiddenFamilies } from '../shared/model-groups.js'
 import { PROVIDER_ID } from '../shared/rpc-contract.js'
 import type { AccountsResult, QuotaSnapshot } from '../shared/rpc-contract.js'
 import { createRouteFence } from './fence.js'
@@ -132,7 +132,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
     }
   }
 
-  const hiddenIds = (): string[] => canonicalHiddenModels(deps.config.hiddenModels)
+  const hiddenIds = (): string[] => canonicalHiddenModels(effectiveSettings().hiddenModels)
 
   const loadQuota = async (accountId: string | undefined, force: boolean): Promise<QuotaSnapshot> => {
     let account: ReturnType<AccountsManager['active']>
@@ -242,7 +242,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
     const families = await deps.catalog.listFamilies()
     const variantCount = deps.catalog.size
     const hiddenModels = hiddenIds()
-    const hidden = new Set(hiddenModels)
+    const hidden = hiddenFamilies(hiddenModels)
     return {
       status: 'ok',
       models: families.map((family) => {
@@ -252,8 +252,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
             .filter((x): x is string => Boolean(x)),
         )]
         const efforts = family.efforts && family.efforts.length > 0 ? [...family.efforts] : parsed
-        const familyHidden = hidden.has(family.id)
-          || (hidden.has(family.variants[0]!.id) && family.variants.every((v) => hidden.has(v.id)))
+        const familyHidden = hidden.has(family.id) || family.variants.some((v) => hidden.has(v.id))
         return {
           id: family.id,
           name: family.name,

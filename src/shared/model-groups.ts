@@ -79,6 +79,22 @@ export function canonicalHiddenModels(input: unknown): string[] {
   return [...unique].sort()
 }
 
+/**
+ * 隐藏列表归一化成 family 集合。
+ *
+ * 隐藏项可能写成 bracket variant（`claude-opus-4-6[thinking=true,context=200k,effort=high]`）
+ * 或裸 family 名（`claude-opus-4-6`），两种写法必须等价，否则切换名册形态后
+ * 之前隐藏的模型会全部重新出现。
+ */
+export function hiddenFamilies(input: unknown): Set<string> {
+  const out = new Set<string>()
+  for (const id of canonicalHiddenModels(input)) {
+    out.add(id)
+    out.add(baseModelName(id))
+  }
+  return out
+}
+
 export function sameHiddenModels(a: unknown, b: unknown): boolean {
   const left = canonicalHiddenModels(a)
   const right = canonicalHiddenModels(b)
