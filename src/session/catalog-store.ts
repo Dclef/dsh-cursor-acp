@@ -51,6 +51,8 @@ export interface CatalogFamily {
   variants: CatalogModelEntry[]
   /** 参数化档位（有则优先于从 variant id 解析出的单一档）。 */
   efforts?: string[]
+  /** 名册里 `fast` 当前为开（Grok 的 Fast 模式）。 */
+  fast?: boolean
 }
 
 /** 参数化选档：一个 family 的 `thought_level` 配置项（来自 `cursor/list_available_models`）。 */
@@ -64,6 +66,8 @@ interface CatalogCacheFile {
   format: number
   models: CatalogModelEntry[]
   efforts?: Array<{ family: string } & CatalogEffortSpec>
+  /** 当前开着 Fast 的 family。缺这个字段表示还没扫过，启动时要补拉一次。 */
+  fast?: string[]
 }
 
 /** 解析 Cursor 参数化模型 ID 中的上下文窗口标记（`context=300k` / `context=1m`）。 */
@@ -118,6 +122,8 @@ export class CatalogStore {
   readonly #options: CatalogStoreOptions
   readonly #models = new Map<string, CatalogModelEntry>()
   readonly #efforts = new Map<string, CatalogEffortSpec>()
+  readonly #fast = new Set<string>()
+  #fastKnown = false
   #imageSupported: boolean | undefined
   #cacheLoaded = false
   #cacheLoading: Promise<void> | undefined
@@ -177,7 +183,12 @@ export class CatalogStore {
       })
     }
 
-    if (next.size === 0 || sameModelMap(this.#models, next)) return false
+    if (next.size === 0) return false
+    // 参数化会话每次 `session/new` 都返回不带 `[context=…]` 的裸名。已经补回来的
+    // 上下文窗口必须保住，否则每开一个新进程就把容量丢一次，DSH 会因为
+    // 「没有上下文容量」而放弃压缩。
+    this.#inheritContext(next)
+    if (sameModelMap(this.#models, next)) return false
     // 参数化名册只有 family 基名。不要用它覆盖已经缓存的 bracket variant，
     // 否则面板上的上下文标记和隐藏表会对不上。
     if (this.#models.size > 0 && !mapHasBracket(next) && mapHasBracket(this.#models)) return false
@@ -196,9 +207,11 @@ export class CatalogStore {
     const models = listingModels(raw)
     if (models.length === 0) return false
     let changed = false
+    const nextFast = new Set<string>()
     for (const model of models) {
       const family = familyOfModelId(model.value)
       if (!family) continue
+      if (fastEnabled(model) === true) nextFast.add(family)
       // 参数化名册的 model id 不带 `[context=…]`，上下文只能从这里补回来。
       const contextWindow = contextWindowOf(model)
       if (contextWindow !== undefined) {
@@ -217,10 +230,35 @@ export class CatalogStore {
         }
       }
     }
+    if (!this.#fastKnown || !sameStringSet(this.#fast, nextFast)) {
+      this.#fast.clear()
+      for (const family of nextFast) this.#fast.add(family)
+      this.#fastKnown = true
+      changed = true
+    }
     if (!changed) return false
     this.#enqueueSave()
     this.#options.onCatalogChanged?.()
     return true
+  }
+
+  /** 把已知的上下文窗口按 family 抄给新名册里缺这个字段的条目。 */
+  #inheritContext(next: Map<string, CatalogModelEntry>): void {
+    if (this.#models.size === 0) return
+    const known = new Map<string, number>()
+    for (const entry of this.#models.values()) {
+      if (entry.contextWindow === undefined) continue
+      const family = familyOfModelId(entry.id)
+      const prev = known.get(family)
+      known.set(family, prev === undefined ? entry.contextWindow : Math.max(prev, entry.contextWindow))
+    }
+    if (known.size === 0) return
+    for (const [id, entry] of next) {
+      if (entry.contextWindow !== undefined) continue
+      const inherited = known.get(familyOfModelId(id))
+      if (inherited === undefined) continue
+      next.set(id, { ...entry, contextWindow: inherited })
+    }
   }
 
   /** 该 family 是否有参数化档位（决定 set_config_option 走 family 名而不是 bracket variant）。 */
@@ -233,6 +271,12 @@ export class CatalogStore {
   async hasAnyEffortSpec(): Promise<boolean> {
     await this.#ensureCacheLoaded()
     return this.#efforts.size > 0
+  }
+
+  /** 缓存是否已经扫过 `fast`。老缓存没有这个字段时要补拉一次。 */
+  async hasFastScan(): Promise<boolean> {
+    await this.#ensureCacheLoaded()
+    return this.#fastKnown
   }
 
   /**
@@ -284,6 +328,7 @@ export class CatalogStore {
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         variants,
         ...(efforts && efforts.length > 0 ? { efforts } : {}),
+        ...(this.#fast.has(id) ? { fast: true } : {}),
       })
     }
     return out
@@ -432,6 +477,12 @@ export class CatalogStore {
               })),
             })
           }
+          if (Array.isArray(parsed.fast)) {
+            this.#fastKnown = true
+            for (const family of parsed.fast) {
+              if (typeof family === 'string' && family.trim()) this.#fast.add(familyOfModelId(family))
+            }
+          }
         }
       } catch {
         // 缓存缺失或损坏静默忽略
@@ -456,6 +507,7 @@ export class CatalogStore {
           ...(spec.defaultValue ? { defaultValue: spec.defaultValue } : {}),
           options: spec.options.map((option) => ({ value: option.value, name: option.name })),
         })),
+        ...(this.#fastKnown ? { fast: [...this.#fast] } : {}),
       }
       await writeAtomicJson(join(this.#options.cacheDir!, CATALOG_FILE), payload, 0o600)
     }).catch(() => undefined)
@@ -527,6 +579,19 @@ function contextWindowOf(model: ListingModel): number | undefined {
     if (parsed !== undefined && (max === undefined || parsed > max)) max = parsed
   }
   return max
+}
+
+function fastEnabled(model: ListingModel): boolean | undefined {
+  const option = model.configOptions?.find((entry) => (entry.id ?? '').trim().toLowerCase() === 'fast')
+  const current = typeof option?.currentValue === 'string' ? option.currentValue.trim().toLowerCase() : ''
+  if (current === 'true' || current === 'false') return current === 'true'
+  return undefined
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false
+  for (const value of a) if (!b.has(value)) return false
+  return true
 }
 
 function effortSpecOf(model: ListingModel): CatalogEffortSpec | undefined {

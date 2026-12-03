@@ -11,6 +11,8 @@ export interface CursorAcpHostConfig {
   hiddenModels?: string[]
   /** ACP 会话模式：默认 `ask`（关闭 Cursor 内置编辑/终端工具，同时放行私有 MCP 工具桥）；也支持 `plan` / `agent`。 */
   agentMode?: string
+  /** Agent 模式提交时是否让 Cursor 署名。`off` / `on` 写入隔离配置；`keep` 不写文件。 */
+  attribution?: string
   /** Cursor CLI 路径覆写；留空自动探测 PATH、agent.cmd 与默认安装目录。 */
   cliPath?: string
   /** 传给 `agent acp` 的额外命令行参数。 */
@@ -40,6 +42,7 @@ export interface CursorAcpHostConfig {
 export const LIVE_SETTING_KEYS = [
   'hiddenModels',
   'agentMode',
+  'attribution',
   'cliPath',
   'proxyUrl',
   'usageBaseUrl',
@@ -67,6 +70,7 @@ export function liveHostConfig(config: CursorAcpPluginConfig): CursorAcpHostConf
     ...config,
     get hiddenModels() { return readSetting(config.hiddenModels) },
     get agentMode() { return readSetting(config.agentMode) },
+    get attribution() { return readSetting(config.attribution) },
     get cliPath() { return readSetting(config.cliPath) },
     get proxyUrl() { return readSetting(config.proxyUrl) },
     get usageBaseUrl() { return readSetting(config.usageBaseUrl) },
@@ -89,7 +93,7 @@ export function overlayStoredConfig(
     try { return normalizeCursorAcpSettings(read()) }
     catch { return {} }
   }
-  const text = (key: 'agentMode' | 'cliPath' | 'proxyUrl' | 'usageBaseUrl'): string | undefined => {
+  const text = (key: 'agentMode' | 'attribution' | 'cliPath' | 'proxyUrl' | 'usageBaseUrl'): string | undefined => {
     const value = stored()[key]
     return typeof value === 'string' ? value : base[key]
   }
@@ -108,6 +112,7 @@ export function overlayStoredConfig(
       return Array.isArray(value) ? value : base.hiddenModels
     },
     get agentMode() { return text('agentMode') },
+    get attribution() { return text('attribution') },
     get cliPath() { return text('cliPath') },
     get extraArgs() { return base.extraArgs },
     get requestTimeoutMs() { return base.requestTimeoutMs },
@@ -129,6 +134,7 @@ export function overlayStoredConfig(
 export const Config = Schema.object({
   hiddenModels: Schema.array(Schema.string()).default([]).volatile().description('不出现在 DSH 模型选择器中的模型 ID 列表'),
   agentMode: Schema.string().default('ask').volatile().description('ACP 会话模式（默认 ask 以关闭 Cursor 内置写/终端工具，同时保持私有 MCP 桥可用；可选 plan / agent）'),
+  attribution: Schema.string().default('off').volatile().description('Agent 模式提交时的 Cursor 署名：off 不署名（默认），on 保留署名，keep 不写隔离配置'),
   cliPath: Schema.string().default('').volatile().description('Cursor CLI 路径覆写；留空自动探测 PATH、agent.cmd 与默认安装目录'),
   extraArgs: Schema.array(Schema.string()).default([]).description('传给 agent acp 的额外命令行参数'),
   requestTimeoutMs: Schema.natural().default(30_000).description('单个 ACP 请求默认超时（毫秒）'),

@@ -1123,7 +1123,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
     color: var(--fg-muted);
     font-weight: 400;
   }
-  .field input { width: 100%; }
+  .field input, .field select { width: 100%; }
   .toggle-row {
     grid-column: 1 / -1;
     display: flex;
@@ -1434,6 +1434,18 @@ export function renderPanelHtml(bootstrap: unknown): string {
         <div class="field-hint" id="mode-desc"></div>
       </div>
 
+      <label class="field span2" for="attribution">
+        <div class="field-label">
+          <span data-t="attribution">Cursor 署名</span>
+        </div>
+        <select id="attribution">
+          <option value="off" data-t="attributionOff">不加 Cursor 署名（默认）</option>
+          <option value="on" data-t="attributionOn">保留 Cursor 署名</option>
+          <option value="keep" data-t="attributionKeep">不写文件，沿用 Cursor 默认（会署名）</option>
+        </select>
+        <div class="field-hint" data-t="attributionHint">Agent 模式提交的 commit 和 PR 才用得到。写进本插件按模型隔离的 cli-config.json，不改你的 ~/.cursor。已经在跑的进程要等下一次启动。</div>
+      </label>
+
       <label class="field" for="proxyUrl">
         <div class="field-label">
           <span data-t="proxyUrl">出网代理</span>
@@ -1678,6 +1690,11 @@ export function renderPanelHtml(bootstrap: unknown): string {
       modeAskDesc: '只读分析与回答，不主动发起写文件类规划（DSH 仍托管全部工具）',
       modePlanDesc: '偏向先规划再执行的结构化输出模式',
       modeAgentDesc: '完整 Agent 代理协同模式，所有工具审批与沙箱仍由 DSH 掌管',
+      attribution: 'Cursor 署名',
+      attributionOff: '不加 Cursor 署名（默认）',
+      attributionOn: '保留 Cursor 署名',
+      attributionKeep: '不写文件，沿用 Cursor 默认（会署名）',
+      attributionHint: 'Agent 模式提交的 commit 和 PR 才用得到。写进本插件按模型隔离的 cli-config.json，不改你的 ~/.cursor。已经在跑的进程要等下一次启动。',
       cliPath: 'CLI 路径',
       proxyUrl: '出网代理',
       proxyHint: '留空跟随系统 · direct 直连',
@@ -1777,6 +1794,11 @@ export function renderPanelHtml(bootstrap: unknown): string {
       modeAskDesc: 'Conversational Q&A mode while DSH remains authoritative for tools',
       modePlanDesc: 'Plan-first structured reasoning mode',
       modeAgentDesc: 'Full agent collaboration mode; DSH enforces all approvals & sandbox',
+      attribution: 'Cursor credit',
+      attributionOff: 'No Cursor credit (default)',
+      attributionOn: 'Credit Cursor',
+      attributionKeep: 'Write nothing; Cursor default credits itself',
+      attributionHint: 'Only matters when Agent mode commits or opens a pull request. Written into this plugin isolated cli-config.json, not ~/.cursor. A process already running keeps the old value until it restarts.',
       cliPath: 'CLI path',
       proxyUrl: 'Proxy',
       proxyHint: 'Empty = system · direct = bypass',
@@ -2125,7 +2147,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
     var out = {};
     var base = effective || {};
     var over = stored || {};
-    var keys = ['agentMode', 'cliPath', 'proxyUrl', 'usageBaseUrl', 'resumeSessions', 'maxLiveRuntimes', 'idleRecycleMs', 'cancelGraceMs'];
+    var keys = ['agentMode', 'attribution', 'cliPath', 'proxyUrl', 'usageBaseUrl', 'resumeSessions', 'maxLiveRuntimes', 'idleRecycleMs', 'cancelGraceMs'];
     keys.forEach(function (key) {
       if (over[key] !== undefined) out[key] = over[key];
       else if (base[key] !== undefined) out[key] = base[key];
@@ -2148,6 +2170,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
     s = s || {};
     lastSavedSettings = Object.assign({}, s);
     syncModeUi(s.agentMode || 'ask');
+    setVal('attribution', s.attribution === 'on' || s.attribution === 'keep' ? s.attribution : 'off');
     setVal('cliPath', s.cliPath != null ? s.cliPath : '');
     setVal('proxyUrl', s.proxyUrl != null ? s.proxyUrl : '');
     setVal('usageBaseUrl', s.usageBaseUrl != null ? s.usageBaseUrl : 'https://api2.cursor.sh');
@@ -2768,7 +2791,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
       var cap = legacy.charAt(0).toUpperCase() + legacy.slice(1);
       tags.push({ text: cap, cls: 'mtag' });
     }
-    if (map.fast === 'true') tags.push({ text: 'Fast', cls: 'mtag fast' });
+    if (row.fast || map.fast === 'true') tags.push({ text: 'Fast', cls: 'mtag fast' });
     return tags;
   }
 
@@ -3243,6 +3266,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
     }
     var body = {
       agentMode: document.getElementById('agentMode').value,
+      attribution: document.getElementById('attribution').value,
       cliPath: document.getElementById('cliPath').value.trim(),
       proxyUrl: document.getElementById('proxyUrl').value.trim(),
       usageBaseUrl: document.getElementById('usageBaseUrl').value.trim(),

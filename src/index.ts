@@ -182,7 +182,8 @@ export function apply(ctx: Context, rawConfig: CursorAcpPluginConfig): void {
   if (findCli()) {
     void catalog.listAllModels(CURSOR_PROVIDER_ID).then(async (cached) => {
       const hasEfforts = await catalog.hasAnyEffortSpec()
-      if (cached.length === 0 || !hasEfforts) {
+      const hasFast = await catalog.hasFastScan()
+      if (cached.length === 0 || !hasEfforts || !hasFast) {
         return adapter.discoverModels().catch((err) => {
           log.warn('cursor-acp: 首次模型目录预热失败（不影响后续按需拉取）', err)
         })

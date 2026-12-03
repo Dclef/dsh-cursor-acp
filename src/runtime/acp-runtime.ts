@@ -30,6 +30,7 @@ import {
   resolveIsolatedConfigDir,
 } from './binary.js'
 import type { RuntimeScratchDir } from './binary.js'
+import { applyAttribution } from './attribution.js'
 import { ProxyConfigError, resolveProxy } from './proxy.js'
 import { redactSensitiveText } from './redact.js'
 
@@ -307,6 +308,7 @@ export class AcpRuntimePool {
       launchSignal.throwIfAborted()
       const cursorConfigDir = resolveIsolatedConfigDir(this.#options.cacheDir, account.id, modelKey)
       await mkdir(cursorConfigDir, { recursive: true, mode: 0o700 })
+      applyAttribution(cursorConfigDir, config.attribution ?? 'off')
       scratch = await createRuntimeScratchDir()
 
       handle = launchCursorAcpAgent(this.#options.subprocess, {

@@ -122,6 +122,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
         ? [...stored.hiddenModels]
         : canonicalHiddenModels(config.hiddenModels),
       agentMode: stored.agentMode ?? config.agentMode ?? 'ask',
+      attribution: stored.attribution ?? (config.attribution === 'on' || config.attribution === 'keep' ? config.attribution : 'off'),
       cliPath: stored.cliPath ?? config.cliPath ?? '',
       proxyUrl: stored.proxyUrl ?? config.proxyUrl ?? '',
       usageBaseUrl: stored.usageBaseUrl ?? config.usageBaseUrl ?? 'https://api2.cursor.sh',
@@ -235,6 +236,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
       hidden: boolean
       /** 该家族在名册里真实存在的推理档位（可能只有 1 个）。 */
       efforts?: string[]
+      fast?: boolean
     }>
     hiddenModels: string[]
     variantCount: number
@@ -259,6 +261,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
           ...(family.contextWindow !== undefined ? { contextWindow: family.contextWindow } : {}),
           hidden: familyHidden,
           ...(efforts.length > 0 ? { efforts } : {}),
+          ...(family.fast ? { fast: true } : {}),
         }
       }),
       hiddenModels,
@@ -343,6 +346,7 @@ export function registerCursorAcpRoutes(webCtx: any, deps: CursorAcpRouteDeps): 
       hasOwn(body, 'proxyUrl')
       || hasOwn(body, 'cliPath')
       || hasOwn(body, 'agentMode')
+      || hasOwn(body, 'attribution')
       || hasOwn(body, 'maxLiveRuntimes')
     ) {
       void deps.runtime.retireAll('settings')

@@ -159,6 +159,28 @@ describe('CatalogStore', () => {
     expect(await store.hasEffortSpec('grok-4.7')).toBe(true)
   })
 
+  it('marks a family fast only when the listing says fast is on', async () => {
+    const store = new CatalogStore()
+    store.observeSessionResponse({
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'grok-4.7',
+        options: [
+          { value: 'grok-4.7', name: 'Grok 4.7' },
+          { value: 'gpt-5.4', name: 'GPT-5.4' },
+        ],
+      }],
+    })
+    store.observeEffortListing({
+      models: [
+        { value: 'grok-4.7', configOptions: [{ id: 'fast', currentValue: 'true', options: [{ value: 'false' }, { value: 'true' }] }] },
+        { value: 'gpt-5.4', configOptions: [{ id: 'fast', currentValue: 'false', options: [{ value: 'false' }, { value: 'true' }] }] },
+      ],
+    })
+    const families = await store.listFamilies()
+    expect(families.find((family) => family.id === 'grok-4.7')?.fast).toBe(true)
+    expect(families.find((family) => family.id === 'gpt-5.4')?.fast).toBeUndefined()
+  })
+
   it('ignores boolean thinking switches instead of turning them into effort tiers', async () => {
     const store = new CatalogStore()
     store.observeEffortListing({
@@ -200,6 +222,30 @@ describe('CatalogStore', () => {
     })
     const resolved = await store.resolveModel('cursor-acp', 'grok-4.7')
     expect(resolved.context?.contextWindow).toBe(256_000)
+  })
+
+  it('keeps a recovered context window when a parameterized session reports bare names again', async () => {
+    const store = new CatalogStore()
+    const session = (current: string) => ({
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select' as const, currentValue: current,
+        options: [{ value: 'grok-4.7', name: 'Grok 4.7' }],
+      }],
+    })
+    store.observeSessionResponse(session('grok-4.7'))
+    store.observeEffortListing({
+      models: [{
+        value: 'grok-4.7',
+        configOptions: [{
+          id: 'context', category: 'model_config', currentValue: '256k',
+          options: [{ value: '256k', name: '256k' }, { value: '500k', name: '500k' }],
+        }],
+      }],
+    })
+    expect((await store.resolveModel('cursor-acp', 'grok-4.7')).context?.contextWindow).toBe(256_000)
+    // 新 ACP 进程的 session/new 又只给裸名，容量不能因此丢回兜底值
+    store.observeSessionResponse(session('grok-4.7'))
+    expect((await store.resolveModel('cursor-acp', 'grok-4.7')).context?.contextWindow).toBe(256_000)
   })
 
   it('never resolves a model without context capacity', async () => {

@@ -9,6 +9,7 @@ import { writeAtomicJsonSync } from '../storage/atomic-json.js'
 export interface CursorAcpStoredSettings {
   hiddenModels?: string[]
   agentMode?: string
+  attribution?: 'off' | 'on' | 'keep'
   cliPath?: string
   proxyUrl?: string
   usageBaseUrl?: string
@@ -59,6 +60,9 @@ export function normalizeCursorAcpSettings(input: unknown): CursorAcpStoredSetti
   }
   for (const key of STRING_KEYS) {
     if (key in input && typeof input[key] === 'string') next[key] = input[key].trim()
+  }
+  if (input.attribution === 'off' || input.attribution === 'on' || input.attribution === 'keep') {
+    next.attribution = input.attribution
   }
   if ('resumeSessions' in input && typeof input.resumeSessions === 'boolean') {
     next.resumeSessions = input.resumeSessions

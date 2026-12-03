@@ -6,6 +6,7 @@ import { describe, expect, it, afterEach } from 'vitest'
 import { buildCursorSubprocessEnv } from '../src/runtime/process-env.js'
 import { normalizeCursorUsageToQuota, parseCursorStatusOutput, readCursorAccessToken } from '../src/runtime/cursor-cli.js'
 import { resolveIsolatedConfigDir } from '../src/runtime/binary.js'
+import { applyAttribution } from '../src/runtime/attribution.js'
 import { redactSensitiveText } from '../src/runtime/redact.js'
 import { extractCursorLoginUrl } from '../src/accounts/login-driver.js'
 import { AccountsManager } from '../src/accounts/manager.js'
@@ -225,6 +226,24 @@ describe('AccountsManager & Host HTTP panel', () => {
     expect(config.proxyUrl).toBe('http://127.0.0.1:7890')
     store.write({ proxyUrl: 'direct' })
     expect(config.proxyUrl).toBe('direct')
+    store.write({ attribution: 'on' })
+    expect(config.attribution).toBe('on')
+    store.write({ attribution: 'nope' } as never)
+    expect(store.read().attribution).toBe('on')
+
+    const iso = await mkdtemp(join(tmpdir(), 'cursor-attr-'))
+    dirs.push(iso)
+    await writeFile(join(iso, 'cli-config.json'), JSON.stringify({ version: 1, permissions: { allow: ['x'] } }))
+    applyAttribution(iso, 'off')
+    const writtenConfig = JSON.parse(await readFile(join(iso, 'cli-config.json'), 'utf8')) as {
+      permissions: { allow: string[] }
+      attribution: { attributeCommitsToAgent: boolean; attributePRsToAgent: boolean }
+    }
+    expect(writtenConfig.permissions).toEqual({ allow: ['x'] })
+    expect(writtenConfig.attribution).toEqual({ attributeCommitsToAgent: false, attributePRsToAgent: false })
+    applyAttribution(iso, 'keep')
+    const kept = JSON.parse(await readFile(join(iso, 'cli-config.json'), 'utf8')) as typeof writtenConfig
+    expect(kept.attribution.attributeCommitsToAgent).toBe(false)
 
     // 3) 清单与手写客户端产物
     const pkg = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')) as Record<string, unknown>
