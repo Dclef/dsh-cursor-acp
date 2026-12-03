@@ -33,17 +33,24 @@
 - **`dsh-bundle-cursor-acp`（本插件）**：DSH 原生 LLM Provider（`cursor-acp`），把 Cursor 模型接进 DSH 主模型选择器，由 **DSH 主循环和 DSH 工具**驱动；
 - **`dsh-cursor-dev`**：外部编码子智能体（`cursor_code` / `cursor_subagent`），把编码任务委派给 Cursor 自己的 Agent 循环与工具执行（并支持 `agent -p` CLI 传输按档位选推理强度）。
 
-## 本地构建与安装
+## 安装
 
-```bash
-npm ci
-npm run build
+```sh
+# 从 npm 安装（发布后可用）
+dsh plugin --profile <profile> add dsh-bundle-cursor-acp
+```
+
+从源码安装（`dist/` 不入库，需先构建）：
+
+```sh
+git clone https://github.com/Dclef/dsh-cursor-acp.git
+cd dsh-cursor-acp && npm ci && npm run build
 dsh plugin --profile <profile> add "file:/absolute/path/to/dsh-cursor-acp"
 ```
 
-安装后重载/重启 DSH，在「设置 → Cursor ACP」确认本机 Cursor CLI 就绪，点击「模型显示 → 刷新模型」即可在 DSH 模型选择器中看到 `Cursor (ACP)`。
+安装后重载/重启 DSH，在「设置 → Cursor ACP」确认本机 Cursor CLI 就绪，在「模型目录」里勾选要显示的模型，即可在 DSH 模型选择器中看到 `Cursor (ACP)`。
 
-## 开发与验证
+## 本地构建与验证
 
 ```bash
 npm run typecheck   # Host + Web Client 双 tsconfig 严格检查

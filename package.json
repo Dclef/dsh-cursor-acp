@@ -16,6 +16,14 @@
   "icon": "./icon.svg",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dclef/dsh-cursor-acp.git"
+  },
+  "homepage": "https://github.com/Dclef/dsh-cursor-acp#readme",
+  "bugs": {
+    "url": "https://github.com/Dclef/dsh-cursor-acp/issues"
+  },
   "exports": {
     ".": "./dist/index.js",
     "./client": "./dist/client.js",
@@ -48,7 +56,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
     "build": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
-    "check": "npm run typecheck && npm run build && npm run test"
+    "check": "npm run typecheck && npm run build && npm run test",
+    "prepublishOnly": "npm run build"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.0.4 <5",
