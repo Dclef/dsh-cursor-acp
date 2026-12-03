@@ -117,6 +117,37 @@ describe('Cursor CLI parsing & quota normalization', () => {
     expect(resolveQuotaGroupForModel(groups, 'composer-2.5[fast=true]')?.id).toBe('auto')
     expect(resolveQuotaGroupForModel(groups, 'claude-opus-5-5[context=300k]')?.id).toBe('api')
   })
+
+  it('carries the cycle spend breakdown for the fourth quota card', () => {
+    // 真实响应里的构成：totalSpend = includedSpend + bonusSpend
+    const snap = normalizeCursorUsageToQuota({
+      enabled: true,
+      billingCycleEnd: 1796798069000,
+      planUsage: {
+        totalPercentUsed: 28.31,
+        totalSpend: 13060,
+        includedSpend: 2000,
+        bonusSpend: 11060,
+        limit: 2000,
+        apiPercentUsed: 20.53,
+        autoPercentUsed: 28.51,
+      },
+    })
+    expect(snap.spend).toEqual({
+      totalCents: 13060,
+      includedCents: 2000,
+      bonusCents: 11060,
+      limitCents: 2000,
+    })
+    // 本期消费的拆分必须自洽（套餐内 + 赠送 = 总额）
+    const s = snap.spend!
+    expect(s.includedCents! + s.bonusCents!).toBe(s.totalCents!)
+  })
+
+  it('omits the spend breakdown when the payload has no spend fields', () => {
+    const snap = normalizeCursorUsageToQuota({ enabled: true, planUsage: { autoPercentUsed: 10 } })
+    expect(snap.spend).toBeUndefined()
+  })
 })
 
 describe('AccountsManager & Host HTTP panel', () => {

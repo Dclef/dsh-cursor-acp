@@ -388,12 +388,28 @@ export function normalizeCursorUsageToQuota(raw: unknown, now = new Date()): Quo
     ? obj.displayMessage.trim()
     : undefined
 
+  // 本期消费构成：totalSpend / includedSpend（套餐内）/ bonusSpend（赠送）/ limit
+  const totalSpendCents = finiteNumber(plan.totalSpend)
+  const includedSpendCents = finiteNumber(plan.includedSpend)
+  const bonusSpendCents = finiteNumber(plan.bonusSpend)
+  const planLimitCents = finiteNumber(plan.limit)
+  const hasSpend = totalSpendCents !== undefined || includedSpendCents !== undefined || bonusSpendCents !== undefined
+  const spend = hasSpend
+    ? {
+        ...(totalSpendCents !== undefined ? { totalCents: Math.round(totalSpendCents) } : {}),
+        ...(includedSpendCents !== undefined ? { includedCents: Math.round(includedSpendCents) } : {}),
+        ...(bonusSpendCents !== undefined ? { bonusCents: Math.round(bonusSpendCents) } : {}),
+        ...(planLimitCents !== undefined ? { limitCents: Math.round(planLimitCents) } : {}),
+      }
+    : undefined
+
   return {
     status: 'ok',
     updatedAt,
     plan: obj.enabled === true ? 'Cursor Plan' : undefined,
     ...(billingCycleEnd ? { billingCycleEnd } : {}),
     ...(displayMessage ? { displayMessage } : {}),
+    ...(spend ? { spend } : {}),
     groups,
   }
 }

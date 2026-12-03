@@ -31,12 +31,27 @@ export interface QuotaGroup {
   buckets: QuotaBucket[]
 }
 
+/**
+ * 本计费周期的消费构成（单位：分）。
+ *
+ * Cursor `GetCurrentPeriodUsage` 的 `planUsage` 里同时给出 `totalSpend`、
+ * `includedSpend`（套餐内）、`bonusSpend`（赠送）与 `limit`，
+ * 面板据此渲染「本期消费」卡片。
+ */
+export interface QuotaCycleSpend {
+  totalCents?: number
+  includedCents?: number
+  bonusCents?: number
+  limitCents?: number
+}
+
 export interface QuotaSnapshot {
   status: 'ok' | 'error'
   updatedAt: string
   plan?: string
   billingCycleEnd?: string
   displayMessage?: string
+  spend?: QuotaCycleSpend
   groups: QuotaGroup[]
   requestedModel?: string
   error?: { code: QuotaErrorCode; message: string }

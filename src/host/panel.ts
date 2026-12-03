@@ -477,8 +477,12 @@ export function renderPanelHtml(bootstrap: unknown): string {
   }
   .quota-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* 四张卡：三个池 + 本期消费，2×2 */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+  @media (max-width: 640px) {
+    .quota-grid { grid-template-columns: minmax(0, 1fr); }
   }
   .qcard {
     background: var(--surface-2);
@@ -519,10 +523,10 @@ export function renderPanelHtml(bootstrap: unknown): string {
     gap: 5px;
   }
   .qcard-pct {
-    font-size: 28px;
+    font-size: 34px;
     font-weight: 700;
-    letter-spacing: -.03em;
-    line-height: 1.05;
+    letter-spacing: -.035em;
+    line-height: 1.02;
     font-variant-numeric: tabular-nums;
     color: var(--fg);
   }
@@ -531,6 +535,28 @@ export function renderPanelHtml(bootstrap: unknown): string {
   .qcard-unit {
     font-size: 11.5px;
     color: var(--fg-muted);
+  }
+  /* 本期消费：金额做主视觉，不画进度条 */
+  .qcard-amount {
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -.035em;
+    line-height: 1.02;
+    font-variant-numeric: tabular-nums;
+    color: var(--fg);
+  }
+  .qcard-amount-sub {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 11.5px;
+    color: var(--fg-muted);
+  }
+  .qcard-amount-sub b {
+    font-weight: 600;
+    color: var(--fg-secondary);
+    font-variant-numeric: tabular-nums;
   }
   .qcard-spend {
     font-size: 11.5px;
@@ -612,7 +638,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
   }
   .skeleton-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
   .skeleton-card {
@@ -1638,6 +1664,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
       collapseAll: '折叠全部',
       expandAll: '展开全部',
       ctxAll: '全部上下文',
+      spendTitle: '本期消费',
+      inPlan: '套餐内',
+      bonusPart: '赠送',
       showingN: '匹配',
       advanced: '连接与运行',
       advancedHint: '保存后写入本机配置，立即作用于后续 ACP 进程',
@@ -1734,6 +1763,9 @@ export function renderPanelHtml(bootstrap: unknown): string {
       collapseAll: 'Collapse all',
       expandAll: 'Expand all',
       ctxAll: 'Any context',
+      spendTitle: 'Spend this cycle',
+      inPlan: 'In plan',
+      bonusPart: 'Bonus',
       showingN: 'Matching',
       advanced: 'Connection & Runtime',
       advancedHint: 'Saved locally and applied to subsequent ACP sessions',
@@ -2221,6 +2253,20 @@ export function renderPanelHtml(bootstrap: unknown): string {
     return 'good';
   }
 
+  /** 百分比显示：整数不带小数，否则保留一位（28% / 28.3%）。 */
+  function formatPct(n) {
+    if (typeof n !== 'number' || !isFinite(n)) return '—';
+    var rounded = Math.round(n * 10) / 10;
+    return (rounded % 1 === 0 ? String(Math.round(rounded)) : rounded.toFixed(1)) + '%';
+  }
+
+  /** 分 → 美元文本（13060 → $130.60）。 */
+  function formatCents(cents) {
+    if (typeof cents !== 'number' || !isFinite(cents)) return '—';
+    var v = cents / 100;
+    return '$' + v.toFixed(2);
+  }
+
   function primaryBucket(quota) {
     var groups = (quota && quota.groups) || [];
     var fallback = null;
@@ -2286,6 +2332,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
       skel.appendChild(el('div', { class: 'skeleton-card' }));
       skel.appendChild(el('div', { class: 'skeleton-card' }));
       skel.appendChild(el('div', { class: 'skeleton-card' }));
+      skel.appendChild(el('div', { class: 'skeleton-card' }));
       host.appendChild(skel);
       reportHeight();
       return;
@@ -2329,6 +2376,10 @@ export function renderPanelHtml(bootstrap: unknown): string {
       return;
     }
 
+    /* 第四张卡：本期消费（无进度条，金额是主视觉） */
+    var spend = quota.spend;
+    var hasSpendCard = !!(spend && spend.totalCents !== undefined);
+
     var grid = el('div', { class: 'quota-grid' });
     groups.forEach(function (group) {
       var buckets = group.buckets || [];
@@ -2350,22 +2401,19 @@ export function renderPanelHtml(bootstrap: unknown): string {
       top.appendChild(bdg);
       card.appendChild(top);
 
+      /* 与参考面板一致：大数字是"已用"，下面一行说明"剩余" */
+      var used = rem === null ? null : Math.max(0, 100 - rem);
       var hero = el('div', { class: 'qcard-hero' });
       var pctWrap = el('div', { class: 'qcard-pct-wrap' });
-      var pctText = (bucket && bucket.disabled) ? '—' : (rem !== null ? Math.round(rem) + '%' : '—');
+      var pctText = (bucket && bucket.disabled) ? '—' : (used !== null ? formatPct(used) : '—');
       var pctCls = 'qcard-pct' + (sev === 'bad' ? ' bad' : sev === 'warn' ? ' warn' : '');
       pctWrap.appendChild(el('span', { class: pctCls }, pctText));
-      if (rem !== null) pctWrap.appendChild(el('span', { class: 'qcard-unit' }, t('remaining')));
       hero.appendChild(pctWrap);
-
-      if (bucket && bucket.description) {
-        hero.appendChild(el('span', { class: 'qcard-spend' }, bucket.description));
-      }
       card.appendChild(hero);
 
       var track = el('div', { class: 'qbar ' + sev });
       var fill = document.createElement('i');
-      fill.style.width = (rem !== null ? Math.round(rem) : 0) + '%';
+      fill.style.width = (used !== null ? Math.min(100, Math.max(0, used)) : 0) + '%';
       track.appendChild(fill);
       card.appendChild(track);
 
@@ -2374,10 +2422,15 @@ export function renderPanelHtml(bootstrap: unknown): string {
       }
 
       var foot = el('div', { class: 'qcard-foot' });
-      var usedText = rem !== null ? (t('used') + ' ' + Math.round(100 - rem) + '%') : '';
-      foot.appendChild(el('span', null, usedText));
-      var resetSrc = (bucket && bucket.resetTime) || '';
-      if (resetSrc) foot.appendChild(el('span', null, t('reset') + ' ' + formatShortTime(resetSrc)));
+      if (rem !== null) {
+        foot.appendChild(el('span', null, t('remaining') + ' ' + formatPct(rem)));
+      } else {
+        foot.appendChild(el('span', null, bucket && bucket.disabled ? t('disabled') : '—'));
+      }
+      /* 有独立的「本期消费」卡片时，池卡片不再重复贴金额 */
+      if (bucket && bucket.description && !hasSpendCard) {
+        foot.appendChild(el('span', { class: 'qcard-spend' }, bucket.description));
+      }
       card.appendChild(foot);
 
       /* Additional buckets if a group ever has >1 */
@@ -2386,7 +2439,7 @@ export function renderPanelHtml(bootstrap: unknown): string {
         var eRem = remainNum(extra);
         var eRow = el('div', { class: 'qcard-foot' });
         eRow.appendChild(el('span', null, extra.name || ''));
-        eRow.appendChild(el('span', null, eRem !== null ? (t('remaining') + ' ' + Math.round(eRem) + '%') : t('disabled')));
+        eRow.appendChild(el('span', null, eRem !== null ? (t('remaining') + ' ' + formatPct(eRem)) : t('disabled')));
         card.appendChild(eRow);
       }
 
@@ -2409,6 +2462,32 @@ export function renderPanelHtml(bootstrap: unknown): string {
 
       grid.appendChild(card);
     });
+
+    /* 第四张卡：本期消费（无进度条，金额是主视觉） */
+    if (hasSpendCard) {
+      var spendCard = el('article', { class: 'qcard' });
+      var sTop = el('div', { class: 'qcard-top' });
+      sTop.appendChild(el('div', { class: 'qcard-name' }, t('spendTitle')));
+      spendCard.appendChild(sTop);
+
+      spendCard.appendChild(el('div', { class: 'qcard-amount' }, formatCents(spend.totalCents)));
+
+      var sub = el('div', { class: 'qcard-amount-sub' });
+      if (spend.includedCents !== undefined) {
+        var a = el('span', null, t('inPlan') + ' ');
+        a.appendChild(el('b', null, formatCents(spend.includedCents)));
+        sub.appendChild(a);
+      }
+      if (spend.bonusCents !== undefined) {
+        var b = el('span', null, t('bonusPart') + ' ');
+        b.appendChild(el('b', null, formatCents(spend.bonusCents)));
+        sub.appendChild(b);
+      }
+      if (sub.childNodes.length) spendCard.appendChild(sub);
+
+      grid.appendChild(spendCard);
+    }
+
     host.appendChild(grid);
     reportHeight();
   }
