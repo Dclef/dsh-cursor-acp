@@ -19,9 +19,9 @@
 - **模型目录可折叠 + 按上下文筛选**：
   - 厂商分组标题即折叠开关（可「折叠全部 / 展开全部」），折叠状态记在本地，重开设置页不丢；
   - 顶部「上下文」下拉按窗口规模筛选（`≥ 300k` / `≥ 272k` / …），方便直接挑大上下文模型；
-  - **上下文无法按请求调整**：Cursor ACP 只声明 `mode` 与 `model` 两个配置项，上下文是 variant id 里的固定值，同一 family 只有一个取值（详见 [docs/claims.md](docs/claims.md) 第 15 条）。
+  - **上下文按模型固定**：参数化名册里 `context` 是模型的配置项（`grok-4.7` 为 256k），同一 family 只发布一个取值，不能按请求调整；名册没给窗口的模型按 200k 保守兜底（详见 [docs/claims.md](docs/claims.md) 第 15、21 条）。
 - **三层原生工具隔离 + 并发私有 MCP 桥（`McpToolBridge`）**：
-  - `initialize` 声明 `clientCapabilities: {}`（不暴露客户端 `fs`/`terminal`）；
+  - `initialize` 不声明客户端 `fs`/`terminal`，只带 `_meta.parameterizedModelPicker`（不暴露客户端读写与终端）；
   - 默认切入 `ask` 会话模式 + 隔离空工作目录 `cwd`，在引擎层关闭 Cursor 内置写文件与终端工具，同时完整保留私有 MCP 桥工具调用；
   - `session/request_permission` 仅放行本会话作用域的 `dsh-tools_<hash>` MCP 调用，拒绝一切 Cursor 原生权限请求；每个 DSH 对话独立 Bearer token、挂起队列与工具目录。
 - **跨进程会话恢复（`session/load`）与活跃续期超时**：
