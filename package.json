@@ -50,6 +50,8 @@
     "icon.svg",
     "README.md",
     "docs",
+    "screenshots.json",
+    "screenshots",
     "LICENSE"
   ],
   "scripts": {
