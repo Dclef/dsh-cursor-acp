@@ -43,7 +43,11 @@
 
 ### 安装
 
-尚未发布到 npm，请从源码安装（`dist/` 不入库，需先构建）：
+```sh
+dsh plugin --profile <profile> add dsh-bundle-cursor-acp
+```
+
+或从源码安装（`dist/` 不入库，需先构建）：
 
 ```sh
 git clone https://github.com/Dclef/dsh-cursor-acp.git
@@ -104,7 +108,11 @@ The two plugins are **complementary and coexist without conflict**:
 
 ### Install
 
-Not published to npm yet, so install from source (`dist/` is not committed and must be built first):
+```sh
+dsh plugin --profile <profile> add dsh-bundle-cursor-acp
+```
+
+Or install from source (`dist/` is not committed and must be built first):
 
 ```sh
 git clone https://github.com/Dclef/dsh-cursor-acp.git

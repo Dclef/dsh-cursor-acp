@@ -1,6 +1,6 @@
 {
   "name": "dsh-bundle-cursor-acp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DeepSeek Harness host bundle that integrates the official Cursor CLI ACP server as a native LLM provider over stdio with concurrent loopback MCP tool bridging, per-model config isolation, multi-account management, and live quota views.",
   "displayName": "Cursor ACP",
   "keywords": [
