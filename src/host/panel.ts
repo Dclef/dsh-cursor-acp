@@ -2580,7 +2580,12 @@ export function renderPanelHtml(bootstrap: unknown): string {
     info.appendChild(nameRow);
 
     var sub = el('div', { class: 'acc-sub' });
-    if (acc.email) sub.appendChild(el('span', null, acc.email));
+    if (acc.email) {
+      // 面板截图会公开到仓库，邮箱只显示首尾字符，全文留给 title 悬浮。
+      var masked = el('span', null, maskEmail(acc.email));
+      masked.title = acc.email;
+      sub.appendChild(masked);
+    }
     var mini = el('span', { class: 'acc-mini' });
     var label = el('span', null, t('quotaLoading'));
     var track = el('span', { class: 'acc-mini-bar' });
@@ -2747,6 +2752,16 @@ export function renderPanelHtml(bootstrap: unknown): string {
     if (key === 'other') return 1000;
     var idx = GROUP_ORDER.indexOf(key);
     return idx === -1 ? 500 : idx;
+  }
+
+  /** 邮箱打码：274880171@qq.com 变成 2***1@qq.com；非邮箱原样返回。 */
+  function maskEmail(text) {
+    var at = String(text || '').indexOf('@');
+    if (at < 1) return String(text || '');
+    var local = text.slice(0, at);
+    var head = local.charAt(0);
+    var tail = local.length > 1 ? local.charAt(local.length - 1) : '';
+    return head + '***' + tail + text.slice(at);
   }
 
   function contextLabel(n) {

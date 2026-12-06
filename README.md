@@ -1,9 +1,9 @@
 # dsh-bundle-cursor-acp
 
 在 [DeepSeek Harness](https://github.com/deepseek-ai/dsh) 里以**原生模型 Provider（`LlmAdapter`）**接入官方 **Cursor CLI ACP agent**（`agent acp`）：
-用 DSH 的主模型选择器直接选用 Cursor 账号下的模型，工具审批、沙箱与执行全部通过私有 loopback StreamableHTTP MCP 桥回到 DSH；并自带多账号管理、**Host 自有 HTTP 设置面板**（单页 iframe，与 `dsh-cursor-dev` 同款接缝）与输入框旁周期额度药丸。
+用 DSH 的主模型选择器直接选用 Cursor 账号下的模型，工具审批、沙箱与执行全部通过私有 loopback StreamableHTTP MCP 桥回到 DSH；并自带多账号管理、**Host 自有 HTTP 设置面板**与输入框旁周期额度药丸。
 
-> 架构参考 [AlaIchhe/dsh-antigravity-acp](https://github.com/AlaIchhe/dsh-antigravity-acp)（MIT），但设置与数据通道**刻意不复刻**其 Typert `remote.*` RPC + 三标签 `dsh-provider-ui` 卡片：本插件改走自带的 `/plugins/dsh-cursor-acp/api/*` 路由与自包含 HTML 面板，界面与 `dsh-cursor-dev` 一脉相承，也不会出现「远程服务未就绪」这类 contribution 挂载时序问题。详见 [docs/claims.md](docs/claims.md)。
+![设置面板：额度、账号、模型目录与连接设置](screenshots/panel-zh.png)
 
 ## 核心能力
 
